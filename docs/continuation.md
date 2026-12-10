@@ -4,7 +4,17 @@ Pick-up point for a fresh build-orchestrator session. Read this, plan_piano.md �
 prompt_piano.md, and the SDD ledger (.superpowers/sdd/plan_piano/progress.md) before
 dispatching any work.
 
-## Current state (2026-08-26 evening, HEAD 2af30e8 — LOCAL, push pending)
+## Update 2026-12-10 — P0.4.1 USB MIDI code complete (Windows dev box)
+- `android/app/src/main/java/com/keyquest/app/midi/` (decoder + tracker + UsbMidiInput) with
+  24 JVM tests; device probe logs to logcat `KeyQuestMidi`. Plan §24 entry has the details.
+- **Next:** run `docs/runbooks/p0.4.1-usb-midi-device-check.md` on a phone (OTG adapter +
+  wireless adb), then P0.4.3 (route MIDI into the lesson, mic auto-off), P0.4.4, P0.4.2 BLE.
+- **Windows build env:** JDK 21 = `F:\Installs\Java\Temurin-21-JDK` (Android Studio's JBR is
+  JDK 25, which this Gradle/Kotlin setup rejects with `IllegalArgumentException: 25.0.3`). SDK =
+  `F:\Installs\Android\SDK` (android/local.properties, gitignored); AGP auto-installs NDK 27.3.
+  Paparazzi goldens verify on Windows too. DGX-520 = Windows MIDI input "Portable Grand-1".
+
+## Previous state (2026-08-26 evening, HEAD 2af30e8)
 Four commits on master, **ahead 4 of origin/master** (NOT pushed):
 - **2af30e8 — ADR-0003 model bake-off decision** (Basic Pitch = calibration baseline, Fno
   0.639 vs 0.709; engine YIN = device-side floor; OAF conclusively blocked). Satisfies the
@@ -60,7 +70,7 @@ OAF env: conda `py311-oaf` (magenta 2.1.4 `--no-deps` + note-seq + TF 2.15.0); c
    GPU on server; unlock = NVIDIA GPU + TF 1.15 metagraph scrub (`/tmp/opencode/oaf_tf115_scrub.py`)
    or CudnnRNN→LSTM surgery. Evidence: pipeline/README.md + ADR-0003; `OafTfliteWrapper` stays
    a skeleton.
-5. **Hardware-gated (5 phones / DGX-520 / MIDI keyboards):** P0.4 MIDI, P0.7 DGX corpus,
+5. **Hardware-gated (5 phones / DGX-520 / MIDI keyboards):** P0.4 MIDI (P0.4.1 code done 2026-12-10, device check pending), P0.7 DGX corpus,
    P0.2.4 latency rig, P0.3.4 device bench, P0.5.3 fps (≥58fps, tag KeyQuestJank).
 6. **Human/legal:** P0.8.4 sign-off on the P0.8.2 records; P0.9 gate re-issue with measured numbers.
 

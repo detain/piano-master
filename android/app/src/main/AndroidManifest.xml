@@ -6,6 +6,11 @@
          request UI lands with the first screen that starts the mic. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- USB host MIDI via android.media.midi (plan §20 P0.4.1). Optional: the
+         app still runs mic/touch-only on phones without MIDI support. No
+         permission is needed for MidiManager USB devices. -->
+    <uses-feature android:name="android.software.midi" android:required="false" />
+
     <application
         android:allowBackup="true"
         android:label="@string/app_name"

@@ -2663,6 +2663,18 @@ real reason the educator is the first hire, not the last.
 > Maintained by the build orchestrator as implementation proceeds. Each entry records what shipped, the commits, verification evidence, and environment state. This section is the spec-of-record companion to the working tree.
 > **LATEST (2026-08-26, evening):** P0.3.3 bake-off VALIDATED — validate_maestro unblocked + GREEN (Basic Pitch Fno 0.639 vs published 0.709, ±0.15 gate, exit 0; commit `ce17e68`); P0.8.2 clearance records DONE (18 files, `c26a6f5`). Both on master, push pending. Evening: OAF TFLite export attempt CONCLUSIVELY BLOCKED (CudnnRNN GPU-only kernels; no GPU on server; tfhub URL dead; magenta 2.1.4 arch mismatch) — documented in pipeline/README.md + ADR-0003 (`2af30e8`); **P0.6.3 8h idle soak PASSED 20:06Z (0 err, RSS flat, reconnect PASS) — runbook soak-results-2026-08-26.md; ledger Task 19**. See the entry below.
 
+### 2026-12-10 — P0.4.1 USB host MIDI: code complete, device check pending
+
+**What shipped:**
+- `com.keyquest.app.midi` package. **MidiByteDecoder** is a pure-Kotlin MIDI 1.0 byte-stream parser: running status, NoteOn-velocity-0-as-off, realtime bytes (F8–FF) transparent mid-message, SysEx and system-common skipped (both cancel running status), messages split across buffers, 1-data-byte framing (Cx/Dx), orphan data ignored. **MidiNoteTracker** turns messages into `NoteEvent`s (key down = onset with `offTimeNs == -1`, key up = release carrying the onset's time and velocity, the same contract as TOUCH; `NoteEvent.isOnset` helper). It tracks held keys per (channel, note), handles retriggers, counts orphan offs, and `releaseAll` on disconnect. **UsbMidiInput** wraps `MidiManager`: opens every USB device with output ports, follows hot-plug, gives each port its own decoder, shares one tracker, and implements `NoteEventSource`, so it reuses `NoteEventFlow`. API 33+ uses `getDevicesForTransport`/executor callback; older versions use the deprecated path.
+- Manifest: `uses-feature android.software.midi required=false`. `MainActivity` starts/stops the input with the activity. Debuggable builds log every note plus tracker stats to logcat tag `KeyQuestMidi`.
+- 24 new JVM tests (17 decoder + 7 tracker), including a 20-seed × 6000-message random dense-stream round-trip (running status, interleaved clock/active-sensing bytes, random chunk splits) and a 20k-event decoder→tracker no-stuck-notes property.
+- Device runbook: `docs/runbooks/p0.4.1-usb-midi-device-check.md`.
+
+**Verification:** `testDebugUnitTest :scoring:check :app:verifyPaparazziDebug :app:assembleDebug` all green on the Windows dev box (Temurin JDK 21, NDK 27.3 auto-installed by AGP; the existing Paparazzi goldens also verify on Windows). The DGX-520 enumerates on Windows as USB-MIDI input "Portable Grand-1" (Yamaha USB-MIDI driver, VID 0499 PID 1039).
+
+**Not yet:** on-phone run of the runbook (needs phone + OTG adapter); routing into the lesson (P0.4.3), synth voice (P0.4.4), BLE (P0.4.2). Timestamps are in the System.nanoTime() domain, the same base as Choreographer, which is the input to the P1.8 clock-alignment item. Sustain pedal CC64 is dropped for now.
+
 ### 2026-08-26 (afternoon) — P0.3.3 bake-off: validate_maestro UNBLOCKED + GREEN; P0.8.2 clearance records DONE
 
 **Commits:** `ce17e68` (P0.3.3) + `c26a6f5` (P0.8.2, earlier same day). On master; push pending (ahead 2).
