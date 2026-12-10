@@ -23,6 +23,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# P0.7 capture rig hardware I/O (USB MIDI + sound-card input). Not needed in
+# CI: everything except corpus.capture.HardwareBackend runs without it.
+capture = [
+    "python-rtmidi>=1.5,<2",
+    "sounddevice>=0.4.6,<1",
+]
 dev = [
     "pytest>=8,<9",
     "hypothesis>=6,<7",

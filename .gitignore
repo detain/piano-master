@@ -29,6 +29,8 @@
 /content/store/
 /content/builds/
 /content/catalog/
+# P0.7 capture-rig takes (large audio; default corpus root).
+/content/corpus/
 
 # --- Editors / OS ---
 .DS_Store

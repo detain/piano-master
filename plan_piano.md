@@ -2663,6 +2663,19 @@ real reason the educator is the first hire, not the last.
 > Maintained by the build orchestrator as implementation proceeds. Each entry records what shipped, the commits, verification evidence, and environment state. This section is the spec-of-record companion to the working tree.
 > **LATEST (2026-08-26, evening):** P0.3.3 bake-off VALIDATED — validate_maestro unblocked + GREEN (Basic Pitch Fno 0.639 vs published 0.709, ±0.15 gate, exit 0; commit `ce17e68`); P0.8.2 clearance records DONE (18 files, `c26a6f5`). Both on master, push pending. Evening: OAF TFLite export attempt CONCLUSIVELY BLOCKED (CudnnRNN GPU-only kernels; no GPU on server; tfhub URL dead; magenta 2.1.4 arch mismatch) — documented in pipeline/README.md + ADR-0003 (`2af30e8`); **P0.6.3 8h idle soak PASSED 20:06Z (0 err, RSS flat, reconnect PASS) — runbook soak-results-2026-08-26.md; ledger Task 19**. See the entry below.
 
+### 2026-12-10 — P0.7 DGX-520 capture rig: P0.7.1–P0.7.3 code complete, hardware check pending
+
+**What shipped:** `pipeline/pipeline/corpus/` + `pipeline corpus devices|record|play|verify|status`.
+- **Sync + clock (P0.7.1):** every take is lead → head click → body → tail click. The click is C8 vel 127 sent to the keyboard at a known `perf_counter` time. Clicks are found in the audio by an energy-envelope attack search (sub-ms on simulated piano), and the two (host, audio) pairs give `audio = rate·host + offset`, absorbing synth latency and sample-clock drift. Drift sanity limit 1000 ppm.
+- **Verification (P0.7.2):** MIDI onsets are chord-clustered (30 ms) and matched to librosa spectral-flux onsets (hop 64, backtrack, 30 s chunks so hour-long takes fit in memory). The median bias is folded into the final map. Pass = p95 residual ≤ 5 ms AND match rate ≥ 0.75 AND |bias| ≤ 80 ms AND no audio overflow. Calibration on simulated material: detector error p5/p95 = −3.5/+2.0 ms. A more sensitive detector (delta 0.04/0.02) raises recall but false onsets push p95 to 5.6–26 ms, so delta stays at the default. Match rate is a sanity check (detector recall in dense passages is 86–98%), not the accuracy gate. **Thresholds to recalibrate on the first real DGX takes.**
+- **Batch (P0.7.3):** `play` sends every channel message of each MIDI file (tempo-aware schedule, optional GM program change, sustain-off + all-notes-off before the tail click) and re-records failed takes up to `--retries`. Sent events are the ground truth.
+- **Store:** `<root>/takes/<id>/{audio.wav (PCM24), raw_midi.jsonl, aligned.mid (time 0 = sample 0, 0.1 ms ticks), take.json}` + append-only `manifest.jsonl` (last line per take wins). Root is `$KEYQUEST_CORPUS_DIR` or `content/corpus/` (git-ignored). Take ids get a `-2` suffix on a same-second clash.
+- **Hardware backend:** mido + python-rtmidi, sounddevice (WASAPI preferred), optional `capture` extra, so CI needs neither. `SimulatedKeyboard` (latency 12.3 ms, played-key latency 4.1 ms, drift, 0.3 ms jitter, noise) implements the same protocol for tests and `play --simulate`.
+- **Tests:** 21 in `tests/test_corpus_rig.py`: clock-map maths, click precision, verification pass/fail modes, MIDI round trips, manifest, and end-to-end live + batch takes against the simulated keyboard (aligned onsets within 1 ms median / 2.5 ms max of truth), re-verify, retry-not-fix, overflow → failed, start-failure closes opened ports (review fix). CI runs them in a new android-free step. Full pipeline suite 133 passed / 1 skipped (Windows, `PYTHONUTF8=1`; without it the pre-existing `→` in CLI error text fails one bad-input test on cp1252 consoles).
+- Runbook: `docs/runbooks/p0.7-dgx-capture-rig.md`.
+
+**Not yet:** first real DGX takes (needs a 1/4" TRS → 3.5 mm cable into line-in), threshold calibration, the ≥ 2 h overnight run, P0.7.4 through-air phone capture.
+
 ### 2026-12-10 — P0.4.1 USB host MIDI: code complete, device check pending
 
 **What shipped:**

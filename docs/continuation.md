@@ -14,6 +14,14 @@ dispatching any work.
   `F:\Installs\Android\SDK` (android/local.properties, gitignored); AGP auto-installs NDK 27.3.
   Paparazzi goldens verify on Windows too. DGX-520 = Windows MIDI input "Portable Grand-1".
 
+## Update 2026-12-10 (later) — P0.7 capture rig code complete
+- `pipeline corpus devices|record|play|verify|status` (pipeline/pipeline/corpus/); 21 tests incl.
+  end-to-end takes against a simulated keyboard. Runbook `docs/runbooks/p0.7-dgx-capture-rig.md`.
+- Windows pipeline venv: `pipeline/.venv` with `pip install -e ".[dev,capture]"`; run tests
+  with `PYTHONUTF8=1` (cp1252 console vs `→` in CLI errors).
+- **Next:** cable DGX PHONES/OUTPUT → PC line-in (blue), run the runbook's first-hardware
+  check, recalibrate thresholds on real takes, then the ≥ 2 h overnight `play` run.
+
 ## Previous state (2026-08-26 evening, HEAD 2af30e8)
 Four commits on master, **ahead 4 of origin/master** (NOT pushed):
 - **2af30e8 — ADR-0003 model bake-off decision** (Basic Pitch = calibration baseline, Fno
@@ -70,7 +78,7 @@ OAF env: conda `py311-oaf` (magenta 2.1.4 `--no-deps` + note-seq + TF 2.15.0); c
    GPU on server; unlock = NVIDIA GPU + TF 1.15 metagraph scrub (`/tmp/opencode/oaf_tf115_scrub.py`)
    or CudnnRNN→LSTM surgery. Evidence: pipeline/README.md + ADR-0003; `OafTfliteWrapper` stays
    a skeleton.
-5. **Hardware-gated (5 phones / DGX-520 / MIDI keyboards):** P0.4 MIDI (P0.4.1 code done 2026-12-10, device check pending), P0.7 DGX corpus,
+5. **Hardware-gated (5 phones / DGX-520 / MIDI keyboards):** P0.4 MIDI (P0.4.1 code done 2026-12-10, device check pending), P0.7 DGX corpus (P0.7.1–3 code done 2026-12-10, hardware check pending),
    P0.2.4 latency rig, P0.3.4 device bench, P0.5.3 fps (≥58fps, tag KeyQuestJank).
 6. **Human/legal:** P0.8.4 sign-off on the P0.8.2 records; P0.9 gate re-issue with measured numbers.
 

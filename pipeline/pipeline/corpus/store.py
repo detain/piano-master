@@ -1,0 +1,122 @@
+"""Corpus layout on disk (plan P0.7 "labeled, verified, manifest-tracked").
+
+::
+
+    <root>/
+      manifest.jsonl              append-only; one line per (re)verification —
+                                  the LAST line for a take_id is current
+      takes/<take_id>/
+        audio.wav                 as captured (PCM 24-bit, device rate/channels)
+        raw_midi.jsonl            every MIDI message on the host clock (in + out)
+        aligned.mid               ground truth: time 0 = audio sample 0
+        take.json                 metadata, clicks, clock map, verification report
+
+The root defaults to ``$KEYQUEST_CORPUS_DIR`` or ``<repo>/content/corpus``
+(git-ignored: takes are large binary data).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+
+TAKE_SCHEMA = "keyquest.corpus.take/v1"
+
+
+def default_root() -> Path:
+    env = os.environ.get("KEYQUEST_CORPUS_DIR")
+    if env:
+        return Path(env)
+    return Path(__file__).resolve().parents[3] / "content" / "corpus"
+
+
+def new_take_id(mode: str, label: str, now: datetime | None = None) -> str:
+    now = now or datetime.now(UTC)
+    slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:40] or "take"
+    return f"{now:%Y%m%dT%H%M%S}Z-{mode}-{slug}"
+
+
+def take_dir(root: Path, take_id: str) -> Path:
+    return root / "takes" / take_id
+
+
+def create_take_dir(root: Path, take_id: str) -> tuple[str, Path]:
+    """Creates a fresh take directory; suffixes ``-2``, ``-3``... on a same-second clash."""
+    candidate, n = take_id, 1
+    while True:
+        directory = take_dir(root, candidate)
+        try:
+            directory.mkdir(parents=True, exist_ok=False)
+            return candidate, directory
+        except FileExistsError:
+            n += 1
+            candidate = f"{take_id}-{n}"
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_take_json(directory: Path, meta: dict) -> None:
+    (directory / "take.json").write_text(
+        json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+    )
+
+
+def read_take_json(directory: Path) -> dict:
+    return json.loads((directory / "take.json").read_text(encoding="utf-8"))
+
+
+def manifest_line(meta: dict) -> dict:
+    align = meta.get("alignment") or {}
+    return {
+        "take_id": meta["take_id"],
+        "recorded_utc": meta["recorded_utc"],
+        "verified_utc": meta["verified_utc"],
+        "mode": meta["mode"],
+        "source": (meta.get("source") or {}).get("name"),
+        "duration_s": meta["duration_s"],
+        "notes": meta["notes"],
+        "status": meta["status"],
+        "reason": meta["reason"],
+        "residual_p95_ms": align.get("residual_p95_ms"),
+        "path": f"takes/{meta['take_id']}",
+    }
+
+
+def append_manifest(root: Path, meta: dict) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / "manifest.jsonl").open("a", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(manifest_line(meta), sort_keys=True) + "\n")
+
+
+def read_manifest(root: Path) -> dict[str, dict]:
+    """take_id -> its latest manifest entry."""
+    path = root / "manifest.jsonl"
+    latest: dict[str, dict] = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                entry = json.loads(line)
+                latest[entry["take_id"]] = entry
+    return latest
+
+
+def summarize(root: Path) -> dict:
+    entries = list(read_manifest(root).values())
+    verified = [e for e in entries if e["status"] == "verified"]
+    return {
+        "takes": len(entries),
+        "verified": len(verified),
+        "failed": len(entries) - len(verified),
+        "verified_hours": round(sum(e["duration_s"] for e in verified) / 3600, 3),
+        "verified_notes": sum(e["notes"] for e in verified),
+    }

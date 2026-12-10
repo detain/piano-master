@@ -1,0 +1,165 @@
+"""``pipeline corpus ...`` — DGX-520 ground-truth capture rig (plan P0.7)."""
+
+from __future__ import annotations
+
+import argparse
+import itertools
+import json
+import threading
+from pathlib import Path
+
+from pipeline.build.errors import CliError
+
+_HELP = "DGX-520 ground-truth capture rig: record/play/verify aligned audio+MIDI takes (P0.7)"
+
+
+def add_subparser(subparsers: argparse._SubParsersAction) -> None:
+    corpus = subparsers.add_parser("corpus", help=_HELP, description=_HELP)
+    sub = corpus.add_subparsers(dest="corpus_command", required=True)
+
+    def common(p: argparse.ArgumentParser, *, hardware: bool = True) -> None:
+        p.add_argument("--root", type=Path, help="corpus root (default $KEYQUEST_CORPUS_DIR or content/corpus)")
+        p.add_argument("--tolerance-ms", type=float, default=5.0, help="max onset error at the percentile (default 5)")
+        p.add_argument("--min-match-rate", type=float, default=0.75, help="min fraction of MIDI notes found in the audio")
+        if hardware:
+            p.add_argument("--midi-in", help="MIDI input name (substring); default: the only non-system port")
+            p.add_argument("--midi-out", help="MIDI output name (substring); default: the only non-system port")
+            p.add_argument("--audio-in", help="audio input index or name substring (default: 'line in')")
+            p.add_argument("--sample-rate", type=int, default=48000)
+            p.add_argument("--channels", type=int, default=2)
+
+    sub.add_parser("devices", help="list MIDI ports and audio inputs")
+
+    rec = sub.add_parser("record", help="P0.7.1 live take: you play, the rig records MIDI + audio")
+    rec.add_argument("--name", default="live", help="label for the take id")
+    rec.add_argument("--duration", type=float, help="seconds to record (default: until Enter)")
+    common(rec)
+
+    play = sub.add_parser("play", help="P0.7.3 unattended: play MIDI files into the keyboard and capture")
+    play.add_argument("midi", nargs="+", type=Path, help="MIDI files or directories of .mid files")
+    play.add_argument("--repeat", type=int, default=1, help="passes over the file list")
+    play.add_argument("--retries", type=int, default=2, help="re-recordings of a take that fails verification")
+    play.add_argument("--program", default="0", help="GM program sent before each take, or 'keep' (default 0 = grand piano)")
+    play.add_argument("--simulate", action="store_true", help="dry run against a simulated keyboard (no hardware)")
+    common(play)
+
+    ver = sub.add_parser("verify", help="P0.7.2 re-run alignment + verification on stored takes")
+    ver.add_argument("takes", nargs="+", type=Path, help="take directories")
+    common(ver, hardware=False)
+
+    sub.add_parser("status", help="corpus totals (verified hours, takes)").add_argument("--root", type=Path)
+
+
+def _cfg(args: argparse.Namespace):
+    from pipeline.corpus.align import AlignmentConfig
+
+    return AlignmentConfig(tolerance_ms=args.tolerance_ms, min_match_rate=args.min_match_rate)
+
+
+def _root(args: argparse.Namespace) -> Path:
+    from pipeline.corpus.store import default_root
+
+    return args.root or default_root()
+
+
+def _midi_files(paths: list[Path]) -> list[Path]:
+    files: list[Path] = []
+    for p in paths:
+        if p.is_dir():
+            files += sorted(itertools.chain(p.rglob("*.mid"), p.rglob("*.midi")))
+        elif p.is_file():
+            files.append(p)
+        else:
+            raise CliError(f"{p}: no such MIDI file or directory")
+    if not files:
+        raise CliError("no .mid/.midi files found")
+    return files
+
+
+def _hardware(args: argparse.Namespace, *, record_midi_in: bool):
+    from pipeline.corpus.capture import HardwareBackend
+
+    backend = HardwareBackend(
+        midi_in=args.midi_in, midi_out=args.midi_out, audio_in=args.audio_in,
+        sample_rate=args.sample_rate, channels=args.channels, record_midi_in=record_midi_in,
+    )
+    devices = {"midi_in": backend.midi_in_name, "midi_out": backend.midi_out_name,
+               "audio_in": backend.audio_in_name}
+    return backend, devices
+
+
+def _print_result(r) -> None:
+    p95 = f"{r.residual_p95_ms:.2f} ms" if r.residual_p95_ms is not None else "-"
+    print(f"==> {r.status.upper()}: {r.take_id}  ({r.duration_s:.1f}s, {r.notes} notes, p95 {p95})")
+    print(f"    {r.reason}")
+    print(f"    {r.directory}")
+
+
+def run(args: argparse.Namespace) -> int:
+    from pipeline.corpus import rig, store
+    from pipeline.corpus.align import AlignmentError
+    from pipeline.corpus.capture import CaptureError
+
+    try:
+        cmd = args.corpus_command
+        if cmd == "devices":
+            from pipeline.corpus.capture import list_devices
+
+            for kind, names in list_devices().items():
+                print(f"{kind}:")
+                for n in names or ["(none)"]:
+                    print(f"  {n}")
+            return 0
+
+        if cmd == "status":
+            print(json.dumps({"root": str(_root(args)), **store.summarize(_root(args))}, indent=2))
+            return 0
+
+        if cmd == "verify":
+            failed = 0
+            for d in args.takes:
+                if not (d / "take.json").exists():
+                    raise CliError(f"{d}: not a take directory (no take.json)")
+                # Record into the take's own corpus unless --root says otherwise.
+                root = args.root or (d.parent.parent if d.parent.name == "takes" else _root(args))
+                r = rig.reverify_take(root, d, _cfg(args))
+                _print_result(r)
+                failed += r.status != "verified"
+            return 1 if failed else 0
+
+        if cmd == "record":
+            backend, devices = _hardware(args, record_midi_in=True)
+            done = threading.Event()
+            if args.duration is None:
+                threading.Thread(target=lambda: (input(), done.set()), daemon=True).start()
+            r = rig.record_take(
+                backend, _root(args), mode="live", label=args.name, duration_s=args.duration,
+                should_stop=done.is_set, cfg=_cfg(args), devices=devices,
+            )
+            _print_result(r)
+            return 0 if r.status == "verified" else 1
+
+        if cmd == "play":
+            files = _midi_files(args.midi)
+            program = None if args.program == "keep" else int(args.program)
+            if args.simulate:
+                from pipeline.corpus.simulate import SimulatedKeyboard
+
+                seeds = itertools.count()
+                make = lambda: SimulatedKeyboard(seed=next(seeds))
+                devices = {"simulated": True}
+            else:
+                devices = _hardware(args, record_midi_in=False)[1]  # fail fast on bad devices
+                make = lambda: _hardware(args, record_midi_in=False)[0]
+            results = rig.play_batch(
+                make, _root(args), files, repeat=args.repeat, retries=args.retries,
+                program=program, cfg=_cfg(args), devices=devices,
+            )
+            ok = [r for r in results if r.status == "verified"]
+            print(f"==> {len(ok)} verified take(s), {sum(r.duration_s for r in ok) / 60:.1f} min; "
+                  f"{len(results) - len(ok)} failed attempt(s). Corpus: {_root(args)}")
+            # Success = every file got a verified take on every pass.
+            return 0 if len(ok) == len(files) * args.repeat else 1
+    except (CaptureError, AlignmentError, ValueError, OSError) as exc:
+        raise CliError(str(exc)) from exc
+    raise CliError(f"unknown corpus command {args.corpus_command!r}")

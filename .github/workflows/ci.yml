@@ -97,6 +97,18 @@ jobs:
             pipeline/tests/test_bad_input.py \
             pipeline/tests/test_audio_stems.py -q
 
+      # P0.7 capture rig (plan §20 P0.7): the whole capture → align → verify
+      # → store path against a simulated keyboard. Needs mido + librosa (not
+      # in the lean eval venv); the hardware extra (rtmidi/sounddevice) is not
+      # needed — only HardwareBackend uses it.
+      - name: Run P0.7 capture-rig suite
+        env:
+          PYTHONPATH: pipeline
+        run: |
+          set -euxo pipefail
+          /tmp/keyquest-eval-venv/bin/pip install --quiet mido librosa scipy
+          /tmp/keyquest-eval-venv/bin/pytest pipeline/tests/test_corpus_rig.py -q
+
       # Determinism (plan §8.2.10): build every golden fixture twice into
       # separate stores/builds dirs and byte-compare the packs. A difference
       # is real nondeterminism — worth stopping to fix.

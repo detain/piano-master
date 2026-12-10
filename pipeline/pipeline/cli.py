@@ -466,6 +466,10 @@ def build_parser() -> argparse.ArgumentParser:
     batch.add_argument("--parallel", type=int, default=1, help="parallel workers")
 
     _add_eval_subparser(subparsers)
+
+    from pipeline.corpus import cli as corpus_cli
+
+    corpus_cli.add_subparser(subparsers)
     return parser
 
 
@@ -489,6 +493,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "eval":
             _run_eval(args)
             return 0
+        if args.command == "corpus":
+            from pipeline.corpus import cli as corpus_cli
+
+            return corpus_cli.run(args)
         return handlers[args.command](args)
     except PipelineError as exc:
         print(f"pipeline: error: {exc.render()}", file=sys.stderr)

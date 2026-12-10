@@ -126,6 +126,17 @@ errors, pooled chord recall, pooled octave-error rate). Wrappers live in
 engine's `yin_cli` host tool, P0.3.3), `BasicPitchWrapper` (optional). The
 `pipeline eval` CLI accepts `--wrapper ground-truth|pyin|engine-yin`.
 
+## Ground-truth capture rig (plan §20 P0.7)
+
+`pipeline corpus devices|record|play|verify|status`: records aligned (audio,
+MIDI) takes from the DGX-520 (USB MIDI + line-in audio). Head and tail sync
+clicks give a drift-corrected host→audio clock map, and every take is verified
+(p95 onset residual ≤ 5 ms) before it counts. Hardware I/O needs the optional
+`capture` extra (`pip install -e ".[dev,capture]"`). Everything else, including
+`play --simulate`, runs without it. Runbook:
+`docs/runbooks/p0.7-dgx-capture-rig.md`. Tests: `tests/test_corpus_rig.py`
+drives the whole rig with a simulated keyboard (latency + drift + jitter).
+
 ## Model bake-off status (P0.3.3)
 
 Three candidate models are scored by this harness: (a) Magenta Onsets-and-
