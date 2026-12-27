@@ -35,6 +35,7 @@ from pipeline.corpus.capture import CaptureBackend
 from pipeline.corpus.instrument import InstrumentSetup
 from pipeline.corpus.midi_io import (
     RawEvent,
+    note_on_pitches,
     note_on_times,
     playback_schedule,
     read_raw_events,
@@ -218,7 +219,8 @@ def _analyze_and_save(
         ]
         meta["click"]["audio_s"] = click_audio
         clock = ClockMap.from_clicks(meta["click"]["host_s"], click_audio)
-        report = verify_alignment(onsets, detect_audio_onsets(mono, sr), clock, click_audio, cfg)
+        report = verify_alignment(onsets, detect_audio_onsets(mono, sr), clock, click_audio, cfg,
+                                  pitches=note_on_pitches(truth))
         meta["alignment"] = report.to_dict()
         status = "verified" if report.passed else "failed"
         reason = report.reason

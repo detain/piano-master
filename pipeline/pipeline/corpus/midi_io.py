@@ -32,6 +32,11 @@ def note_on_times(events: list[RawEvent]) -> np.ndarray:
     return np.asarray([e.t for e in events if is_note_on(e.data)], dtype=float)
 
 
+def note_on_pitches(events: list[RawEvent]) -> np.ndarray:
+    """MIDI note numbers, in the same order as ``note_on_times``."""
+    return np.asarray([e.data[1] for e in events if is_note_on(e.data)], dtype=int)
+
+
 def write_raw_events(path: Path, events: list[RawEvent]) -> None:
     with path.open("w", encoding="utf-8", newline="\n") as f:
         for e in events:

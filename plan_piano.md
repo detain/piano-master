@@ -2663,6 +2663,15 @@ real reason the educator is the first hire, not the last.
 > Maintained by the build orchestrator as implementation proceeds. Each entry records what shipped, the commits, verification evidence, and environment state. This section is the spec-of-record companion to the working tree.
 > **LATEST (2026-08-26, evening):** P0.3.3 bake-off VALIDATED — validate_maestro unblocked + GREEN (Basic Pitch Fno 0.639 vs published 0.709, ±0.15 gate, exit 0; commit `ce17e68`); P0.8.2 clearance records DONE (18 files, `c26a6f5`). Both on master, push pending. Evening: OAF TFLite export attempt CONCLUSIVELY BLOCKED (CudnnRNN GPU-only kernels; no GPU on server; tfhub URL dead; magenta 2.1.4 arch mismatch) — documented in pipeline/README.md + ADR-0003 (`2af30e8`); **P0.6.3 8h idle soak PASSED 20:06Z (0 err, RSS flat, reconnect PASS) — runbook soak-results-2026-08-26.md; ledger Task 19**. See the entry below.
 
+### 2026-12-26 — P0.7 capture rig: first real song, pitch and drift corrections
+
+**Song:** Für Elise (Mutopia 931, public domain), 905 notes, 139 s take. Recorded cleanly, but failed the check: steady notes 208 ms apart left 6 judged notes. With closer notes allowed, p95 was 7.29 ms.
+**Two causes:** (1) the detector hears bass late, 3.4 ms per octave below middle C here but only 0.5 in the spaced-note takes, so a fixed table does not transfer (p95 7.0 ms). (2) Click timing error of a ms or two tilts the map by up to 4 ms. This explains the tilt noted below: click-only drift in the three `play` takes was -45, +21 and -29 ppm, but fitted from all notes it is 15, 10 and 1 ppm.
+**Change:** min spacing 240 → 150 ms; with ≥ 50 matches, a robust fit of bias + tilt + bass lag per take, judged on held-out notes. Bias and tilt go into `aligned.mid`; bass lag corrects the check only. Tilt over 10 ms fails. The 5 ms and 0.75 limits are unchanged.
+**Result (p95):** Für Elise 4.79 ms verified, spaced-note takes 3.58 and 3.49, live take 3 3.78. Live take 1 now fails at 5.01 (13 matches, too few to fit); take 2 stays rejected as clipped. Added ±5, ±10 or ±20 ms random MIDI errors: 0 of 100 pass on each of the four verified takes. Suite 164 passed / 1 skipped.
+**Watch:** Für Elise's margin is only 0.2 ms, and 16% of its judged notes went undetected, mostly bass.
+**Still open:** a few more varied songs, then the ≥ 2 h overnight run.
+
 ### 2026-12-26 — P0.7 capture rig: playback sets up the DGX over MIDI
 
 **Source:** owner's manual (DGX-620/520, YPG-625/525). Playback used to send program 1 with no bank, i.e. most likely the XG "Grand Piano" (0/0/1), with whatever reverb was on.

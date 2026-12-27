@@ -174,6 +174,62 @@ def test_detected_onsets_do_not_depend_on_a_loud_click_in_the_same_chunk():
     np.testing.assert_allclose(with_click[with_click > 2.0], without[without > 2.0], atol=0.005)
 
 
+def _noisy_song(n: int = 200, step: float = 0.2, noise_ms: float = 1.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(MIDI times, pitches, audio times) of a steady song with ``noise_ms`` of detector scatter."""
+    rng = np.random.default_rng(12)
+    midi = 2.0 + np.arange(n) * step
+    pitches = rng.integers(33, 90, n)
+    return midi, pitches, midi + rng.normal(0, noise_ms / 1000, n)
+
+
+def test_verify_alignment_judges_a_song_in_steady_fast_notes():
+    midi, pitches, audio = _noisy_song(step=0.2)
+    rep = verify_alignment(midi, audio, ClockMap(1.0, 0.0), [], pitches=pitches)
+    assert rep.passed, rep.reason
+    assert rep.checked == 200
+
+
+def test_verify_alignment_corrects_for_low_notes_being_detected_late():
+    midi, pitches, audio = _noisy_song()
+    late = 0.0035 * np.maximum(0, (60 - pitches) / 12)
+    assert not verify_alignment(midi, audio + late, ClockMap(1.0, 0.0), []).passed
+    rep = verify_alignment(midi, audio + late, ClockMap(1.0, 0.0), [], pitches=pitches)
+    assert rep.passed, rep.reason
+    assert rep.bass_lag_ms_per_octave == pytest.approx(3.5, abs=0.4)
+    # The lag is the detector's: it must not leak into the clock map.
+    assert rep.final_map.to_audio(20.0) == pytest.approx(20.0, abs=0.0005)
+
+
+def test_verify_alignment_removes_the_tilt_left_by_mistimed_clicks():
+    midi, pitches, audio = _noisy_song()
+    true = ClockMap(1.0 + 0.006 / 40.0, -0.001)  # 6 ms over the 40 s take
+    rep = verify_alignment(midi, true.to_audio(audio), ClockMap(1.0, 0.0), [1.0, 43.0], pitches=pitches)
+    assert rep.passed, rep.reason
+    for t in (2.0, 42.0):
+        assert rep.final_map.to_audio(t) == pytest.approx(true.to_audio(t), abs=0.0006)
+
+
+def test_verify_alignment_rejects_a_tilt_too_large_for_click_error():
+    midi, pitches, audio = _noisy_song()
+    tilted = ClockMap(1.0 + 0.02 / 40.0, 0.0).to_audio(audio)
+    rep = verify_alignment(midi, tilted, ClockMap(1.0, 0.0), [1.0, 43.0], pitches=pitches)
+    assert not rep.passed and "drift" in rep.reason
+
+
+def test_corrections_cannot_hide_random_timing_errors():
+    midi, pitches, audio = _noisy_song()
+    for seed in range(10):
+        wrong = midi + np.random.default_rng(seed).uniform(-0.01, 0.01, midi.size)
+        assert not verify_alignment(wrong, audio, ClockMap(1.0, 0.0), [1.0, 43.0], pitches=pitches).passed
+
+
+def test_short_takes_get_no_tilt_or_pitch_fit():
+    """A handful of notes cannot pin those down; a wild fit would bend the map."""
+    midi, pitches, audio = _noisy_song(n=20, step=0.5)
+    rep = verify_alignment(midi, audio, ClockMap(1.0, 0.0), [1.0, 43.0], pitches=pitches)
+    assert rep.passed, rep.reason
+    assert rep.final_rate == 1.0 and rep.bass_lag_ms_per_octave == 0.0
+
 # --------------------------------------------------------------------------- midi_io
 
 

@@ -17,16 +17,26 @@ onsets detected in the audio. Only well-spaced clusters are judged: the onset
 detector does not know pitch and misses many notes of a fast run, so a note
 with close neighbours gets paired with the wrong one and says nothing about
 the clocks. Hand-rolled chords are skipped too, as they have no single attack
-time. One constant bias (the difference between the
-click path and the played-note path, plus the detector's own lag) is taken as
-the median error and folded into the final map. The take passes when enough
-of the judged clusters match and the residual spread stays within tolerance (default 5 ms
-p95). Failing takes are re-recorded, never hand-fixed.
+time.
+
+Three systematic errors are then estimated from the matched notes:
+
+* a constant bias: click path vs played-note path, plus the detector's lag;
+* a tilt: each click is only located to a ms or two, which leaves the map a
+  few ms off at one end. On real takes the click-only drift ranged from -45 to
+  +21 ppm, the drift fitted from all notes from 1 to 15 ppm;
+* a bass lag: the detector hears low notes late, more so in dense music.
+
+Bias and tilt belong to the clock and go into the final map. The bass lag is
+the detector's fault, so it only corrects the check. To keep the check honest,
+each note is judged against a fit made without it. The take passes when enough
+of the judged clusters match and the residual spread stays within tolerance
+(default 5 ms p95). Failing takes are re-recorded, never hand-fixed.
 """
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 import numpy as np
 
@@ -63,9 +73,6 @@ class ClockMap:
     def to_audio(self, host_s):
         """Works for floats and numpy arrays alike."""
         return self.rate * host_s + self.offset
-
-    def shifted(self, seconds: float) -> ClockMap:
-        return ClockMap(self.rate, self.offset + seconds)
 
     @property
     def drift_ppm(self) -> float:
@@ -187,9 +194,13 @@ class AlignmentConfig:
     # percentile above.
     min_match_rate: float = 0.75
     # Only clusters with this much space before them are judged (and none
-    # following within the match window). Just under an eighth note at 120 bpm.
-    min_spacing_ms: float = 240.0
+    # following within the match window). A sixteenth note at 100 bpm.
+    min_spacing_ms: float = 150.0
     min_checked: int = 10  # fewer judged clusters than this proves nothing
+    # Fewer matches than this get a constant bias only: with 30 notes the fit
+    # invents about 1.2 ms of tilt, with 50 it stays under 1 ms.
+    min_fit: int = 50
+    max_tilt_ms: float = 10.0  # over the take; more is not click error
     match_window_ms: float = 60.0
     chord_gap_ms: float = 30.0
     max_bias_ms: float = 80.0
@@ -208,7 +219,9 @@ class AlignmentReport:
     residual_p50_ms: float
     residual_p95_ms: float
     residual_max_ms: float
-    drift_ppm: float
+    drift_ppm: float  # from the clicks alone; final_rate has the refined value
+    tilt_ms: float
+    bass_lag_ms_per_octave: float
     final_rate: float
     final_offset: float
 
@@ -220,37 +233,84 @@ class AlignmentReport:
         return asdict(self)
 
 
+BASS_BELOW = 60  # MIDI note; the detector's lag grows below middle C
+
+
+def _error_terms(times_s: np.ndarray, pitches: np.ndarray) -> np.ndarray:
+    """Columns: constant, octaves below middle C, seconds from the middle of the notes."""
+    return np.column_stack([
+        np.ones(times_s.size),
+        np.maximum(0.0, (BASS_BELOW - pitches) / 12),
+        times_s - times_s.mean(),
+    ])
+
+
+def _robust_fit(terms: np.ndarray, err: np.ndarray, *, rounds: int = 8) -> np.ndarray:
+    """Least squares with outliers down-weighted (Huber)."""
+    weight = np.ones(err.size)
+    for _ in range(rounds):
+        coef = np.linalg.lstsq(terms * weight[:, None], err * weight, rcond=None)[0]
+        res = err - terms @ coef
+        spread = 1.48 * np.median(np.abs(res - np.median(res))) + 1e-9
+        weight = np.sqrt(np.minimum(1.0, 1.5 * spread / np.maximum(np.abs(res), 1e-12)))
+    return coef
+
+
+def _held_out_residuals(terms: np.ndarray, err: np.ndarray, *, folds: int = 5) -> np.ndarray:
+    """Each note's error against a fit made from the other folds only."""
+    fold = np.arange(err.size) % folds
+    res = np.empty(err.size)
+    for k in range(folds):
+        out = fold == k
+        res[out] = err[out] - terms[out] @ _robust_fit(terms[~out], err[~out])
+    return res
+
+
 def verify_alignment(
     midi_onsets_host_s: np.ndarray,
     audio_onsets_s: np.ndarray,
     clock: ClockMap,
     click_audio_s: list[float],
     cfg: AlignmentConfig = AlignmentConfig(),
+    *,
+    pitches: np.ndarray | None = None,
 ) -> AlignmentReport:
-    """Match MIDI note onsets to audio onsets; see module docstring."""
+    """Match MIDI note onsets to audio onsets; see module docstring.
+
+    ``pitches`` (MIDI numbers, one per onset) enables the bass-lag correction.
+    """
     mapped = np.asarray(clock.to_audio(np.asarray(midi_onsets_host_s, dtype=float)))
+    note_pitches = np.full(mapped.size, BASS_BELOW) if pitches is None else np.asarray(pitches)
 
     def away_from_clicks(t: np.ndarray) -> np.ndarray:
         keep = np.ones(t.shape, dtype=bool)
         for c in click_audio_s:
             keep &= np.abs(t - c) > cfg.click_guard_s
-        return t[keep]
+        return keep
 
-    notes = np.sort(away_from_clicks(mapped))
+    order = np.argsort(mapped, kind="stable")
+    order = order[away_from_clicks(mapped[order])]
+    notes, note_pitches = mapped[order], note_pitches[order]
     clusters = cluster_onsets(notes, cfg.chord_gap_ms / 1000)
     gaps = np.diff(clusters)
     space_before = np.concatenate([[np.inf], gaps]) >= cfg.min_spacing_ms / 1000
     space_after = np.concatenate([gaps, [np.inf]]) > cfg.match_window_ms / 1000
     # A chord rolled over more than the tolerance has no single attack time to test.
-    last_note = notes[np.searchsorted(notes, clusters + cfg.chord_gap_ms / 1000, side="right") - 1]
-    together = last_note - clusters <= cfg.tolerance_ms / 1000
-    judged = clusters[space_before & space_after & together]
-    audio = np.sort(away_from_clicks(np.asarray(audio_onsets_s, dtype=float)))
+    first = np.searchsorted(notes, clusters, side="left")
+    end = np.searchsorted(notes, clusters + cfg.chord_gap_ms / 1000, side="right")
+    together = notes[end - 1] - clusters <= cfg.tolerance_ms / 1000
+    is_judged = space_before & space_after & together
+    judged = clusters[is_judged]
+    lowest = np.array([note_pitches[a:b].min() for a, b in zip(first, end, strict=True)], dtype=float)[is_judged]
+    audio = np.sort(np.asarray(audio_onsets_s, dtype=float))
+    audio = audio[away_from_clicks(audio)]
 
     def report(passed: bool, reason: str, matched: int = 0, bias: float = 0.0,
-               res: np.ndarray | None = None) -> AlignmentReport:
+               res: np.ndarray | None = None, *, tilt: float = 0.0, tilt_ms: float = 0.0,
+               middle: float = 0.0, bass_lag: float = 0.0) -> AlignmentReport:
         r = np.abs(res) if res is not None and res.size else np.zeros(1)
-        final = clock.shifted(bias)
+        # audio' = audio + bias + tilt * (audio - middle)
+        final = ClockMap(clock.rate * (1 + tilt), clock.offset * (1 + tilt) + bias - tilt * middle)
         return AlignmentReport(
             passed=passed,
             reason=reason,
@@ -263,6 +323,8 @@ def verify_alignment(
             residual_p95_ms=float(np.percentile(r, cfg.tolerance_percentile) * 1000),
             residual_max_ms=float(r.max() * 1000),
             drift_ppm=clock.drift_ppm,
+            tilt_ms=tilt_ms,
+            bass_lag_ms_per_octave=bass_lag * 1000,
             final_rate=final.rate,
             final_offset=final.offset,
         )
@@ -284,16 +346,31 @@ def verify_alignment(
     matched = int(ok.sum())
     if matched == 0:
         return report(False, "no MIDI note matched an audio onset — wrong input or bad clicks")
-    bias = float(np.median(err[ok]))
-    res = err[ok] - bias
-    rep = report(True, "ok", matched, bias, res)
+    err, when = err[ok], judged[ok]
+    if matched >= cfg.min_fit:
+        terms = _error_terms(when, lowest[ok])
+        bias, bass_lag, tilt = (float(v) for v in _robust_fit(terms, err))
+        span = float(np.ptp(click_audio_s)) if len(click_audio_s) > 1 else float(np.ptp(when))
+        fit = {"tilt": tilt, "tilt_ms": tilt * span * 1000, "middle": float(when.mean()), "bass_lag": bass_lag}
+        res = _held_out_residuals(terms, err)
+    else:
+        bias, fit = float(np.median(err)), {}
+        res = err - bias
+    rep = report(True, "ok", matched, bias, res, **fit)
+
+    def fail(reason: str) -> AlignmentReport:
+        return replace(rep, passed=False, reason=reason)
+
     if rep.match_rate < cfg.min_match_rate:
-        return report(False, f"only {rep.match_rate:.0%} of well-spaced notes matched an audio onset "
-                      f"(need {cfg.min_match_rate:.0%})", matched, bias, res)
+        return fail(f"only {rep.match_rate:.0%} of well-spaced notes matched an audio onset "
+                    f"(need {cfg.min_match_rate:.0%})")
     if abs(rep.bias_ms) > cfg.max_bias_ms:
-        return report(False, f"constant offset {rep.bias_ms:.1f} ms exceeds "
-                      f"{cfg.max_bias_ms:.0f} ms — clicks and notes disagree", matched, bias, res)
+        return fail(f"constant offset {rep.bias_ms:.1f} ms exceeds "
+                    f"{cfg.max_bias_ms:.0f} ms — clicks and notes disagree")
     if rep.residual_p95_ms > cfg.tolerance_ms:
-        return report(False, f"onset error p{cfg.tolerance_percentile:.0f} "
-                      f"{rep.residual_p95_ms:.2f} ms > {cfg.tolerance_ms} ms", matched, bias, res)
+        return fail(f"onset error p{cfg.tolerance_percentile:.0f} "
+                    f"{rep.residual_p95_ms:.2f} ms > {cfg.tolerance_ms} ms")
+    if abs(rep.tilt_ms) > cfg.max_tilt_ms:
+        return fail(f"notes drift {rep.tilt_ms:.1f} ms against the clicks over the take "
+                    f"(max {cfg.max_tilt_ms:.0f} ms)")
     return rep

@@ -23,7 +23,9 @@ dispatching any work.
   takes (plan §24). Take 1 verified on the minimum 10 judged notes, take 2 rejected (clipped).
   `play` now sets voice, volume and reverb-off on the DGX first (plan §24).
   Later takes: live take 3 (p95 4.95 ms) and a spaced-note `play` take (p95 3.85 ms) verified.
-- **Next:** a `play` take of real music, then the ≥ 2 h overnight `play` run.
+  First real song (Für Elise) verified, p95 4.79 ms, after adding bass-lag and drift
+  corrections to the check (plan §24). Live take 1 no longer passes (5.01 ms).
+- **Next:** a few more varied songs, then the ≥ 2 h overnight `play` run.
 
 ## Previous state (2026-08-26 evening, HEAD 2af30e8)
 Four commits on master, **ahead 4 of origin/master** (NOT pushed):
