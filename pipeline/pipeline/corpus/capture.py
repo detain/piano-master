@@ -19,6 +19,16 @@ from pipeline.corpus.midi_io import RawEvent
 # MIDI realtime / housekeeping messages that never belong in a take.
 _IGNORED_STATUS = {0xF8, 0xFA, 0xFB, 0xFC, 0xFE, 0xFF}
 
+# Recording buffer. "low" gave 22 ms on the real line-in, and any longer stall
+# of the PC silently lost audio; 0.5 s survived a 300 ms stall. It adds no
+# delivery delay, and the sync clicks measure latency anyway.
+BUFFER_S = 0.5
+# Lost audio shows as the sample count falling behind the clock for good. The
+# best of ~1 s of callbacks is steady to under 1 ms on the real line-in.
+LEAD_CALLBACKS = 200
+LEAD_WINDOW = 3
+LOST_AUDIO_S = 0.005
+
 
 class CaptureError(Exception):
     """Hardware is missing, ambiguous or misbehaving."""
@@ -35,6 +45,19 @@ class CaptureBackend(Protocol):
     def midi_in_events(self) -> list[RawEvent]: ...
     def host_to_sample_estimate(self, host_s: float) -> float: ...
     def stop(self) -> tuple[np.ndarray, int]: ...
+
+
+def count_gaps(leads_s: list[float]) -> int:
+    """How many times audio went missing, from the best (samples - clock) of each second."""
+    gaps, i = 0, 1
+    while i < len(leads_s):
+        before = max(leads_s[max(0, i - LEAD_WINDOW):i])
+        if before - max(leads_s[i:i + LEAD_WINDOW]) > LOST_AUDIO_S:
+            gaps += 1
+            i += LEAD_WINDOW  # past the windows that still see this gap
+        else:
+            i += 1
+    return gaps
 
 
 def _require_capture_deps():
@@ -99,7 +122,8 @@ class HardwareBackend:
     MIDI-in messages are stamped with ``time.perf_counter()`` in the callback;
     the rig's sends are stamped just before they go out. Audio blocks are
     appended from the PortAudio callback; overflows are counted (a dropped
-    block breaks alignment, so the rig fails such takes).
+    block breaks alignment, so the rig fails such takes). Windows usually drops
+    audio without reporting it, so gaps against the clock are counted as well.
     """
 
     def __init__(
@@ -129,6 +153,8 @@ class HardwareBackend:
         self._marks: list[tuple[float, int]] = []
         self._frames = 0
         self._callbacks = 0
+        self._leads: list[float] = []
+        self._best_lead = -float("inf")
         self._overflows = 0
         self._stream = None
         self._in = None
@@ -141,6 +167,10 @@ class HardwareBackend:
         self._blocks.append(indata.copy())
         self._frames += frames
         self._callbacks += 1
+        self._best_lead = max(self._best_lead, self._frames / self.sample_rate - now)
+        if self._callbacks % LEAD_CALLBACKS == 0:
+            self._leads.append(self._best_lead)
+            self._best_lead = -float("inf")
         if self._callbacks <= 400 or self._callbacks % 200 == 0:
             self._marks.append((now, self._frames))
 
@@ -162,7 +192,7 @@ class HardwareBackend:
                 samplerate=self.sample_rate,
                 dtype="float32",
                 blocksize=self._blocksize,
-                latency="low",
+                latency=BUFFER_S,
                 callback=self._on_audio,
             )
             self._stream.start()
@@ -224,4 +254,4 @@ class HardwareBackend:
     def stop(self) -> tuple[np.ndarray, int]:
         self._close_all()
         audio = np.concatenate(self._blocks) if self._blocks else np.zeros((0, self.channels), np.float32)
-        return audio, self._overflows
+        return audio, self._overflows + count_gaps(self._leads)

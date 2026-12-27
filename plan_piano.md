@@ -2664,6 +2664,15 @@ real reason the educator is the first hire, not the last.
 > Maintained by the build orchestrator as implementation proceeds. Each entry records what shipped, the commits, verification evidence, and environment state. This section is the spec-of-record companion to the working tree.
 > **LATEST (2026-08-26, evening):** P0.3.3 bake-off VALIDATED — validate_maestro unblocked + GREEN (Basic Pitch Fno 0.639 vs published 0.709, ±0.15 gate, exit 0; commit `ce17e68`); P0.8.2 clearance records DONE (18 files, `c26a6f5`). Both on master, push pending. Evening: OAF TFLite export attempt CONCLUSIVELY BLOCKED (CudnnRNN GPU-only kernels; no GPU on server; tfhub URL dead; magenta 2.1.4 arch mismatch) — documented in pipeline/README.md + ADR-0003 (`2af30e8`); **P0.6.3 8h idle soak PASSED 20:06Z (0 err, RSS flat, reconnect PASS) — runbook soak-results-2026-08-26.md; ledger Task 19**. See the entry below.
 
+### 2026-12-27 — P0.7 capture rig: overnight run done, 2 h target met, lost audio fixed
+
+**Result:** 53 songs played unattended, 41 verified (2.0 h). Corpus: 53 of 66 takes verified, 2.43 h, 57,096 notes. The ≥ 2 h target is met.
+**Lost audio (songs 05, 20, 27, 29; p95 18 to 45 ms):** each recording jumps by 36 to 50 ms at one point (song 20 at two) and is steady on both sides. Cause: `latency="low"` gave a 22 ms buffer on the real line-in, and Windows drops what does not fit without setting the overflow flag. Reproduced by stalling the recorder: 50 ms lost 27 ms of audio, flag still 0.
+**Fix:** 0.5 s buffer (a 300 ms stall now loses nothing; no added delivery delay), and gaps are counted by comparing the sample count with the clock, so such a take fails as dropped audio. Both confirmed on the real line-in.
+**Verified takes are not affected:** their two clicks disagree with the clock by at most 4.2 ms.
+**Near misses (01, 13, 22, 43, 45, 46, 50, 52):** no jump in any of them; median error 1.4 to 2.9 ms. Five miss p95 (6.08 to 8.15 ms), three miss the match rate (72 to 74%). The onset detector is weak on fast runs, repeated low notes and big chords. The limits stay as they are, and these takes stay out of the corpus.
+**Still open:** re-recording the four songs that lost audio (optional), P0.7.4 through-air phone capture.
+
 ### 2026-12-26 — P0.7 capture rig: ready for the overnight run
 
 **Songs:** 53 public-domain Mutopia pieces, 2.75 h, 16 composers, chosen from 91 downloaded. Left out: files that pick another instrument, over 10 min, fewer than 100 notes that can be timed, or 32-note polyphony at risk.

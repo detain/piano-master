@@ -608,3 +608,67 @@ def test_hardware_start_failure_closes_what_it_opened():
     with pytest.raises(OSError, match="busy"):
         hw.start()
     assert out.closed and hw._out is None
+
+
+@pytest.fixture
+def line_in(monkeypatch):
+    """The real backend on a fake sound card. ``record(lost)`` runs 60 s of audio,
+    dropping ``lost[second]`` ms at that second, and returns (overflows, stream options)."""
+    from types import SimpleNamespace
+
+    from pipeline.corpus import capture
+
+    clock = SimpleNamespace(now=100.0)
+    opened: dict = {}
+
+    class FakeSoundCard:
+        def __init__(self, **options):
+            opened.update(options)
+
+        def start(self):
+            self._run(0.0, 1.0)
+
+        def _run(self, start_s: float, end_s: float, lost: dict[int, float] | None = None):
+            block, status = np.zeros((256, 2), np.float32), SimpleNamespace(input_overflow=False)
+            lost, missing = dict(lost or {}), 0.0
+            for n in range(round(start_s * SR / 256), round(end_s * SR / 256)):
+                missing += lost.pop(int(n * 256 / SR), 0.0) / 1000
+                late = 0.012 * ((n * 7) % 10) / 10  # packets arrive up to 12 ms late
+                clock.now = 100.0 + (n + 1) * 256 / SR + missing + late
+                opened["callback"](block, 256, None, status)
+
+        def stop(self): ...
+        def close(self): ...
+
+    port = SimpleNamespace(close=lambda: None)
+    mido_ = SimpleNamespace(get_output_names=lambda: ["Piano"], open_output=lambda name: port)
+    sd = SimpleNamespace(
+        InputStream=FakeSoundCard,
+        query_devices=lambda i=None: (d := {"name": "Line in", "max_input_channels": 2, "hostapi": 0}) and (
+            [d] if i is None else d),
+        query_hostapis=lambda: [{"name": "Windows WASAPI"}],
+    )
+    monkeypatch.setattr(capture, "_require_capture_deps", lambda: (mido_, sd))
+    monkeypatch.setattr(capture.time, "perf_counter", lambda: clock.now)
+    monkeypatch.setattr(capture.time, "sleep", lambda s: None)
+
+    def record(lost: dict[int, float]):
+        hw = capture.HardwareBackend(record_midi_in=False)
+        hw.start()
+        hw._stream._run(1.0, 60.0, lost)
+        return hw.stop()[1], opened
+
+    return record
+
+
+@pytest.mark.parametrize(("lost", "gaps"), [({}, 0), ({30: 38.0}, 1), ({3: 38.0, 40: 47.0}, 2)])
+def test_audio_lost_without_a_warning_is_counted(line_in, lost, gaps):
+    """Windows drops audio during a hiccup and never sets the overflow flag; in
+    the first overnight run that cost four takes 36 to 85 ms each."""
+    assert line_in(lost)[0] == gaps
+
+
+def test_recording_buffer_outlasts_a_pc_hiccup(line_in):
+    """The 'low' setting gives 22 ms on the real card: a 30 ms stall lost audio."""
+    latency = line_in({})[1]["latency"]
+    assert isinstance(latency, float) and latency >= 0.3

@@ -27,8 +27,10 @@ dispatching any work.
   corrections to the check (plan §24). Live take 1 no longer passes (5.01 ms).
   Five more Mutopia songs recorded; timing limit raised from 5 to 6 ms (user decision). 10 of 11
   takes verified, 0.36 h. The one failure is the clipped take.
-- **Next:** the overnight run. The songs are ready (`content/corpus/sources/overnight-1`, 53 pieces,
-  2.75 h) and the volume is checked. Afterwards look at `pipeline corpus status` and why any song failed.
+- **2026-12-27:** overnight run done: 41 of 53 songs verified; corpus now 2.43 h verified, so the
+  P0.7 target of 2 h is met. Four failures were audio silently lost by the 22 ms recording buffer
+  (now 0.5 s, and lost audio is detected); eight are limits of the onset detector (plan §24).
+- **Next:** optionally re-record those four songs (05, 20, 27, 29; 21 min). Then P0.7.4 (phones).
 
 ## Previous state (2026-08-26 evening, HEAD 2af30e8)
 Four commits on master, **ahead 4 of origin/master** (NOT pushed):
