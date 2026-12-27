@@ -165,9 +165,12 @@ def detect_audio_onsets(
         seg = mono[lo:hi].astype(np.float32)
         env = librosa.onset.onset_strength(y=seg, sr=sr, hop_length=hop, n_fft=1024)
         frames = librosa.onset.onset_detect(
-            onset_envelope=env, sr=sr, hop_length=hop, backtrack=True, units="frames",
+            onset_envelope=env, sr=sr, hop_length=hop, units="frames",
             normalize=False, delta=ONSET_FLUX_DELTA,
         )
+        if frames.size == 0:  # a long rest; librosa cannot backtrack nothing
+            continue
+        frames = librosa.onset.onset_backtrack(frames, env)
         t = (lo + frames.astype(np.int64) * hop) / sr
         found.append(t[(t >= core_lo / sr) & (t < core_hi / sr)])
     return np.sort(np.concatenate(found)) if found else np.zeros(0)

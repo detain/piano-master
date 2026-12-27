@@ -2664,6 +2664,14 @@ real reason the educator is the first hire, not the last.
 > Maintained by the build orchestrator as implementation proceeds. Each entry records what shipped, the commits, verification evidence, and environment state. This section is the spec-of-record companion to the working tree.
 > **LATEST (2026-08-26, evening):** P0.3.3 bake-off VALIDATED — validate_maestro unblocked + GREEN (Basic Pitch Fno 0.639 vs published 0.709, ±0.15 gate, exit 0; commit `ce17e68`); P0.8.2 clearance records DONE (18 files, `c26a6f5`). Both on master, push pending. Evening: OAF TFLite export attempt CONCLUSIVELY BLOCKED (CudnnRNN GPU-only kernels; no GPU on server; tfhub URL dead; magenta 2.1.4 arch mismatch) — documented in pipeline/README.md + ADR-0003 (`2af30e8`); **P0.6.3 8h idle soak PASSED 20:06Z (0 err, RSS flat, reconnect PASS) — runbook soak-results-2026-08-26.md; ledger Task 19**. See the entry below.
 
+### 2026-12-26 — P0.7 capture rig: ready for the overnight run
+
+**Songs:** 53 public-domain Mutopia pieces, 2.75 h, 16 composers, chosen from 91 downloaded. Left out: files that pick another instrument, over 10 min, fewer than 100 notes that can be timed, or 32-note polyphony at risk.
+**Fixes found while rehearsing on the simulated keyboard:** (1) any device or file error ended the whole batch; it is now tried three times and then skipped. (2) A 30 s stretch with no detectable onset crashed the check (librosa cannot backtrack an empty list).
+**Volume:** panel knob lowered from about 75% to 50%. Invention 8 went from peak 1.00 to 0.43 and p95 4.55 to 3.60 ms; Satie's Gymnopédie No. 1, a quiet piece, verified at 5.26 ms with every judged note found.
+**Rehearsal limits:** the simulator is not tuned to the DGX. In it 12 of 53 songs missed the 75% match rate, so expect some real failures too; with 0.42 h already verified, about 60% of the set (by length) must pass to reach 2 h.
+**Still open:** the run itself.
+
 ### 2026-12-26 — P0.7 capture rig: five varied songs, timing limit 5 → 6 ms
 
 **Songs (Mutopia, public domain), p95:** Bach Prelude in C BWV 846 4.33 ms, Clair de Lune 4.46, Bach Invention 8 4.55, The Entertainer 5.09, Chopin Op. 28 No. 4 5.63. At 5 ms the last two failed.

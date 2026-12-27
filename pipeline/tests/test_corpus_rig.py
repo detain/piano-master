@@ -165,6 +165,14 @@ def _soft_notes(click: bool) -> tuple[np.ndarray, np.ndarray]:
     return audio, starts
 
 
+def test_a_long_rest_with_only_mains_hum_does_not_break_onset_detection():
+    mono = 1e-3 * np.sin(2 * np.pi * 60 * np.arange(SR * 65) / SR)
+    render_tone(mono, SR, 69, 90, 1.0, 1.5)
+    onsets = detect_audio_onsets(mono, SR)
+    assert np.any(np.abs(onsets - 1.0) < 0.01)
+    assert not np.any(onsets > 5.0)
+
+
 def test_detected_onsets_do_not_depend_on_a_loud_click_in_the_same_chunk():
     quiet, _ = _soft_notes(click=False)
     loud, _ = _soft_notes(click=True)
@@ -464,6 +472,35 @@ def test_batch_retries_a_failed_take_instead_of_fixing_it(tmp_path: Path):
     assert [r.status for r in results] == ["failed", "verified"]
     assert "sync click" in results[0].reason
     assert not (results[0].directory / "aligned.mid").exists()
+
+
+class _Unplugged(SimulatedKeyboard):
+    """Dies part-way through a take, with an error type of the driver's own."""
+
+    def send(self, data):
+        if self.now() > self.audio_start_host_s + 2:
+            raise RuntimeError("MidiOutWinMM::sendMessage: error sending MIDI message.")
+        return super().send(data)
+
+
+def test_batch_retries_after_a_device_error_even_with_no_retries(tmp_path: Path):
+    song = _song(tmp_path / "song.mid", n=30)
+    backends = iter([_Unplugged(), SimulatedKeyboard(seed=3)])
+    said: list[str] = []
+    results = play_batch(lambda: next(backends), tmp_path / "c", [song], retries=0,
+                         error_wait_s=0, say=said.append)
+    assert [r.status for r in results] == ["error", "verified"]
+    assert "error sending MIDI" in results[0].reason
+    assert any("error sending MIDI" in line for line in said)
+
+
+def test_batch_moves_on_when_one_file_keeps_failing(tmp_path: Path):
+    broken = tmp_path / "broken.mid"
+    broken.write_bytes(b"not a MIDI file")
+    song = _song(tmp_path / "song.mid", n=30)
+    results = play_batch(lambda: SimulatedKeyboard(seed=3), tmp_path / "c", [broken, song],
+                         retries=0, error_wait_s=0, say=lambda _: None)
+    assert [r.status for r in results] == ["error"] * 3 + ["verified"]
 
 
 def test_audio_overflow_fails_the_take(tmp_path: Path):

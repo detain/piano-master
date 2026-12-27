@@ -27,8 +27,8 @@ dispatching any work.
   corrections to the check (plan §24). Live take 1 no longer passes (5.01 ms).
   Five more Mutopia songs recorded; timing limit raised from 5 to 6 ms (user decision). 10 of 11
   takes verified, 0.36 h. The one failure is the clipped take.
-- **Next:** gather more public-domain piano MIDI, turn the volume down slightly, then the
-  ≥ 2 h overnight `play` run.
+- **Next:** the overnight run. The songs are ready (`content/corpus/sources/overnight-1`, 53 pieces,
+  2.75 h) and the volume is checked. Afterwards look at `pipeline corpus status` and why any song failed.
 
 ## Previous state (2026-08-26 evening, HEAD 2af30e8)
 Four commits on master, **ahead 4 of origin/master** (NOT pushed):

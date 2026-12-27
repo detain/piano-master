@@ -11,6 +11,7 @@ guard gaps keep them isolated so they are unambiguous in the audio.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -52,6 +53,8 @@ RESET_SETTLE_S = 0.2  # the keyboard needs a moment after a GM reset
 GUARD_S = 1.5  # silence around each click
 TAIL_S = 1.0
 BATCH_RELEASE_S = 3.0  # let the last notes ring out before the tail click
+ERROR_TRIES = 3  # per file, for device errors rather than failed takes
+ERROR_WAIT_S = 30.0  # time for a USB device to come back
 DEFAULT_ALIGNMENT = AlignmentConfig()
 DEFAULT_SETUP = InstrumentSetup()
 
@@ -60,7 +63,7 @@ DEFAULT_SETUP = InstrumentSetup()
 class TakeResult:
     take_id: str
     directory: Path
-    status: str  # verified | failed
+    status: str  # verified | failed | error (nothing recorded)
     reason: str
     duration_s: float
     notes: int
@@ -287,21 +290,35 @@ def play_batch(
     say: Callable[[str], None] = print,
     cfg: AlignmentConfig = DEFAULT_ALIGNMENT,
     devices: dict | None = None,
+    error_wait_s: float = ERROR_WAIT_S,
 ) -> list[TakeResult]:
     """P0.7.3: plays each file into the keyboard and captures it, unattended.
 
     A take that fails verification is re-recorded up to ``retries`` times —
-    never hand-fixed (P0.7.2).
+    never hand-fixed (P0.7.2). An error (keyboard unplugged, unreadable file)
+    is tried ``ERROR_TRIES`` times whatever ``retries`` is, then the run moves
+    on to the next file: one hiccup must not end a night's recording.
     """
     results: list[TakeResult] = []
     for round_no in range(repeat):
         for path in midi_files:
-            for attempt in range(retries + 1):
-                say(f"[{round_no + 1}/{repeat}] {path.name} (attempt {attempt + 1})")
-                result = record_take(
-                    make_backend(), root, mode="batch", label=path.stem, source_midi=path,
-                    setup=setup, say=say, cfg=cfg, devices=devices,
-                )
+            attempt = errors = 0
+            while attempt <= retries and errors < ERROR_TRIES:
+                say(f"[{round_no + 1}/{repeat}] {path.name} (attempt {attempt + errors + 1})")
+                try:
+                    result = record_take(
+                        make_backend(), root, mode="batch", label=path.stem, source_midi=path,
+                        setup=setup, say=say, cfg=cfg, devices=devices,
+                    )
+                except Exception as exc:  # noqa: BLE001 - MIDI and audio drivers raise their own types
+                    errors += 1
+                    reason = f"{type(exc).__name__}: {exc}"
+                    results.append(TakeResult("-", root, "error", reason, 0.0, 0, None))
+                    say(f"    error: {reason}")
+                    if errors < ERROR_TRIES:
+                        time.sleep(error_wait_s)
+                    continue
+                attempt += 1
                 results.append(result)
                 p95 = f"{result.residual_p95_ms:.2f} ms" if result.residual_p95_ms is not None else "-"
                 say(f"    {result.status}: {result.reason} (p95 {p95}, {result.notes} notes)")
