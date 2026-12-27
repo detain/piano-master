@@ -39,7 +39,9 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
     play.add_argument("midi", nargs="+", type=Path, help="MIDI files or directories of .mid files")
     play.add_argument("--repeat", type=int, default=1, help="passes over the file list")
     play.add_argument("--retries", type=int, default=2, help="re-recordings of a take that fails verification")
-    play.add_argument("--program", default="0", help="GM program sent before each take, or 'keep' (default 0 = grand piano)")
+    play.add_argument("--voice", default="0/113/1", help="keyboard voice as MSB/LSB/PROGRAM from the manual's voice list, "
+                      "or 'file' to leave it to the MIDI file (default 0/113/1 = Live! Grand Piano)")
+    play.add_argument("--volume", type=int, default=127, help="keyboard MIDI master volume 0-127 (default 127)")
     play.add_argument("--simulate", action="store_true", help="dry run against a simulated keyboard (no hardware)")
     common(play)
 
@@ -140,8 +142,12 @@ def run(args: argparse.Namespace) -> int:
             return 0 if r.status == "verified" else 1
 
         if cmd == "play":
+            from pipeline.corpus.instrument import InstrumentSetup, Voice
+
             files = _midi_files(args.midi)
-            program = None if args.program == "keep" else int(args.program)
+            setup = InstrumentSetup(
+                voice=None if args.voice == "file" else Voice.parse(args.voice), volume=args.volume
+            )
             if args.simulate:
                 from pipeline.corpus.simulate import SimulatedKeyboard
 
@@ -153,7 +159,7 @@ def run(args: argparse.Namespace) -> int:
                 make = lambda: _hardware(args, record_midi_in=False)[0]
             results = rig.play_batch(
                 make, _root(args), files, repeat=args.repeat, retries=args.retries,
-                program=program, cfg=_cfg(args), devices=devices,
+                setup=setup, cfg=_cfg(args), devices=devices,
             )
             ok = [r for r in results if r.status == "verified"]
             print(f"==> {len(ok)} verified take(s), {sum(r.duration_s for r in ok) / 60:.1f} min; "

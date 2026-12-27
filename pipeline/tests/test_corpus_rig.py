@@ -21,6 +21,7 @@ from pipeline.corpus.align import (
     detect_click,
     verify_alignment,
 )
+from pipeline.corpus.instrument import InstrumentSetup, Voice
 from pipeline.corpus.midi_io import (
     RawEvent,
     note_on_times,
@@ -227,6 +228,43 @@ def test_take_id_and_manifest_latest_entry_wins(tmp_path: Path):
     }
 
 
+# --------------------------------------------------------------------------- instrument setup
+
+GM_ON = [0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7]
+REVERB_OFF = [0xF0, 0x43, 0x10, 0x4C, 0x02, 0x01, 0x00, 0x00, 0x00, 0xF7]
+
+
+def test_setup_sends_the_bytes_the_dgx_manual_documents():
+    setup = InstrumentSetup(voice=Voice(0, 113, 1), volume=100)
+    assert setup.reset_message() == GM_ON
+    assert setup.messages({0, 9}) == [
+        [0xF0, 0x7F, 0x7F, 0x04, 0x01, 0x00, 100, 0xF7],  # master volume
+        REVERB_OFF,
+        [0xB0, 0, 0], [0xB0, 32, 113], [0xC0, 0],  # bank, then program (sent 0-based)
+    ]  # nothing for channel 10 (index 9): drums
+
+
+def test_setup_without_a_voice_still_sets_volume_and_reverb():
+    msgs = InstrumentSetup(voice=None).messages({0, 1})
+    assert len(msgs) == 2 and REVERB_OFF in msgs
+
+
+def test_voice_parses_the_manuals_numbering():
+    assert Voice.parse("0/113/1") == Voice(0, 113, 1)
+
+
+@pytest.mark.parametrize("bad", ["0/113", "0/113/0", "0/128/1", "0/113/129", "a/b/c", ""])
+def test_voice_rejects_bad_text(bad):
+    with pytest.raises(ValueError, match="MSB/LSB/PROGRAM"):
+        Voice.parse(bad)
+
+
+@pytest.mark.parametrize("volume", [-1, 128])
+def test_setup_rejects_out_of_range_volume(volume):
+    with pytest.raises(ValueError, match="volume"):
+        InstrumentSetup(volume=volume)
+
+
 # --------------------------------------------------------------------------- rig (simulated)
 
 
@@ -276,6 +314,45 @@ def test_batch_take_end_to_end(tmp_path: Path):
     truth = note_on_times([e for e in kb._sent if not (len(e.data) > 1 and e.data[1] == CLICK_NOTE)])
     _assert_aligned_to_truth(result.directory, kb, truth, played=False)
     assert store.summarize(tmp_path / "corpus")["verified"] == 1
+
+
+def test_batch_take_sets_up_the_instrument_before_the_head_click(tmp_path: Path):
+    kb = SimulatedKeyboard(seed=7)
+    result = record_take(kb, tmp_path / "c", mode="batch", label="s",
+                         source_midi=_song(tmp_path / "s.mid", n=30), say=lambda _: None)
+    first_click = next(i for i, e in enumerate(kb._sent) if e.data[:2] == [0x90, CLICK_NOTE])
+    before = [e.data for e in kb._sent[:first_click]]
+    assert before[0] == GM_ON
+    assert before[1:] == InstrumentSetup().messages({0})
+    assert kb._sent[1].t - kb._sent[0].t >= 0.1  # the reset needs a moment
+    meta = json.loads((result.directory / "take.json").read_text())
+    assert meta["instrument"] == {"voice": "0/113/1", "volume": 127, "reverb": "off"}
+
+
+def test_batch_setup_leaves_channels_that_choose_another_instrument_alone(tmp_path: Path):
+    """Our bank would otherwise stick to the file's own program change and
+    turn its strings into some other voice, or none."""
+    mid = mido.MidiFile(ticks_per_beat=480)
+    tr = mido.MidiTrack()
+    mid.tracks.append(tr)
+    tr.append(mido.Message("program_change", channel=0, program=0))
+    tr.append(mido.Message("program_change", channel=1, program=48))
+    for ch in (0, 1):
+        tr.append(mido.Message("note_on", channel=ch, note=60, velocity=80))
+        tr.append(mido.Message("note_off", channel=ch, note=60, time=480))
+    mid.save(tmp_path / "duet.mid")
+    kb = SimulatedKeyboard()
+    record_take(kb, tmp_path / "c", mode="batch", label="s", source_midi=tmp_path / "duet.mid",
+                say=lambda _: None)
+    assert [e.data for e in kb._sent if e.data[:2] == [0xB0, 32]] == [[0xB0, 32, 113]]
+    assert not [e for e in kb._sent if e.data[:2] == [0xB1, 32]]
+
+
+def test_live_take_does_not_touch_the_players_settings(tmp_path: Path):
+    kb = SimulatedKeyboard(performance=_expressive_performance())
+    result = record_take(kb, tmp_path, mode="live", label="l", duration_s=5.0, say=lambda _: None)
+    assert {e.data[1] for e in kb._sent} == {CLICK_NOTE}
+    assert json.loads((result.directory / "take.json").read_text())["instrument"] is None
 
 
 def test_live_take_end_to_end(tmp_path: Path):

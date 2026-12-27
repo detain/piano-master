@@ -2,7 +2,7 @@
 
 Timeline of every take (host clock)::
 
-    start ─ lead ─ HEAD CLICK ─ guard ─ [ body ] ─ guard ─ TAIL CLICK ─ tail ─ stop
+    start ─ [ setup ] ─ lead ─ HEAD CLICK ─ guard ─ [ body ] ─ guard ─ TAIL CLICK ─ tail ─ stop
 
 The body is either the player (live) or a MIDI file sent to the keyboard
 (batch). Clicks are a loud high note sent to the keyboard; the hands-off
@@ -32,6 +32,7 @@ from pipeline.corpus.align import (
     verify_alignment,
 )
 from pipeline.corpus.capture import CaptureBackend
+from pipeline.corpus.instrument import InstrumentSetup
 from pipeline.corpus.midi_io import (
     RawEvent,
     note_on_times,
@@ -46,10 +47,12 @@ CLICK_NOTE = 108  # C8: high, short decay, far above most playing
 CLICK_VELOCITY = 127
 CLICK_LENGTH_S = 0.08
 LEAD_S = 1.0
+RESET_SETTLE_S = 0.2  # the keyboard needs a moment after a GM reset
 GUARD_S = 1.5  # silence around each click
 TAIL_S = 1.0
 BATCH_RELEASE_S = 3.0  # let the last notes ring out before the tail click
 DEFAULT_ALIGNMENT = AlignmentConfig()
+DEFAULT_SETUP = InstrumentSetup()
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,22 @@ def _all_notes_off(backend: CaptureBackend, channels: set[int]) -> None:
         backend.send([0xB0 | ch, 123, 0])  # all notes off
 
 
+def _set_up_instrument(
+    backend: CaptureBackend, setup: InstrumentSetup, schedule: list[tuple[float, list[int]]]
+) -> None:
+    # A channel whose file picks another instrument is left to the file: our
+    # bank would stick to its program change and select some other voice.
+    own_voice = {
+        data[0] & 0x0F for _, data in schedule
+        if data[0] & 0xF0 == 0xC0 and setup.voice and data[1] != setup.voice.program - 1
+    }
+    # Channel 0 always counts: the sync clicks play on it.
+    channels = {0} | {data[0] & 0x0F for _, data in schedule}
+    backend.sleep_until(backend.send(setup.reset_message()) + RESET_SETTLE_S)
+    for message in setup.messages(channels - own_voice):
+        backend.send(message)
+
+
 def record_take(
     backend: CaptureBackend,
     root: Path,
@@ -83,7 +102,7 @@ def record_take(
     mode: str,
     label: str,
     source_midi: Path | None = None,
-    program: int | None = 0,
+    setup: InstrumentSetup = DEFAULT_SETUP,
     duration_s: float | None = None,
     should_stop: Callable[[], bool] = lambda: False,
     say: Callable[[str], None] = print,
@@ -105,6 +124,8 @@ def record_take(
     try:
         if mode == "live":
             say("Hands off the keys - sync click coming...")
+        else:
+            _set_up_instrument(backend, setup, schedule)
         backend.sleep_until(t0 + LEAD_S)
         clicks.append(_click(backend))
         body_start = clicks[0] + GUARD_S
@@ -112,9 +133,6 @@ def record_take(
 
         if mode == "batch":
             channels = {data[0] & 0x0F for _, data in schedule}
-            if program is not None:
-                for ch in sorted(channels - {9}):
-                    backend.send([0xC0 | ch, program])
             for offset, data in schedule:
                 backend.sleep_until(body_start + offset)
                 truth.append(RawEvent(backend.send(data), "out", data))
@@ -157,6 +175,7 @@ def record_take(
             if source_midi else None
         ),
         "devices": devices or {},
+        "instrument": setup.to_dict() if mode == "batch" else None,
         "sample_rate": backend.sample_rate,
         "channels": int(audio.shape[1]) if audio.ndim == 2 else 1,
         "duration_s": round(len(audio) / backend.sample_rate, 3),
@@ -262,7 +281,7 @@ def play_batch(
     *,
     repeat: int = 1,
     retries: int = 2,
-    program: int | None = 0,
+    setup: InstrumentSetup = DEFAULT_SETUP,
     say: Callable[[str], None] = print,
     cfg: AlignmentConfig = DEFAULT_ALIGNMENT,
     devices: dict | None = None,
@@ -279,7 +298,7 @@ def play_batch(
                 say(f"[{round_no + 1}/{repeat}] {path.name} (attempt {attempt + 1})")
                 result = record_take(
                     make_backend(), root, mode="batch", label=path.stem, source_midi=path,
-                    program=program, say=say, cfg=cfg, devices=devices,
+                    setup=setup, say=say, cfg=cfg, devices=devices,
                 )
                 results.append(result)
                 p95 = f"{result.residual_p95_ms:.2f} ms" if result.residual_p95_ms is not None else "-"

@@ -1045,7 +1045,7 @@ believed we were clear is one query away.
 
 ### 8.6 DGX-520 production rig (owned hardware)
 
-The Yamaha DGX-520 (76 keys, ~500 XGlite voices, USB-MIDI) becomes a build asset:
+The Yamaha DGX-520 (88 keys, ~500 XGlite voices, USB-MIDI) becomes a build asset:
 
 - **Backing-stem factory:** the pipeline plays arrangement MIDI out to the DGX over
   USB while capturing its audio output — batch-renders royalty-free backing stems
@@ -1065,9 +1065,9 @@ The Yamaha DGX-520 (76 keys, ~500 XGlite voices, USB-MIDI) becomes a build asset
 
 #### 8.6.1 Physical setup and signal chain
 
-Line out (not the headphone jack — different output stage, and it mutes the speakers you
-need for through-air capture) → audio interface → 48 kHz/24-bit capture. USB-MIDI to the
-same host. Fixed gain staging, documented and taped down, because a mid-catalog gain change
+PHONES/OUTPUT, the DGX-520's only audio output → audio interface → 48 kHz/24-bit capture. USB-MIDI to the
+same host. Plugging in mutes the speakers, so through-air capture (§8.6.4) is a separate
+pass with the cable out. Fixed gain staging, documented and taped down, because a mid-catalog gain change
 means every earlier render is at a different level. Room treated enough for the through-air
 captures (§8.6.4) to be representative rather than boxy.
 
@@ -2662,6 +2662,15 @@ real reason the educator is the first hire, not the last.
 
 > Maintained by the build orchestrator as implementation proceeds. Each entry records what shipped, the commits, verification evidence, and environment state. This section is the spec-of-record companion to the working tree.
 > **LATEST (2026-08-26, evening):** P0.3.3 bake-off VALIDATED — validate_maestro unblocked + GREEN (Basic Pitch Fno 0.639 vs published 0.709, ±0.15 gate, exit 0; commit `ce17e68`); P0.8.2 clearance records DONE (18 files, `c26a6f5`). Both on master, push pending. Evening: OAF TFLite export attempt CONCLUSIVELY BLOCKED (CudnnRNN GPU-only kernels; no GPU on server; tfhub URL dead; magenta 2.1.4 arch mismatch) — documented in pipeline/README.md + ADR-0003 (`2af30e8`); **P0.6.3 8h idle soak PASSED 20:06Z (0 err, RSS flat, reconnect PASS) — runbook soak-results-2026-08-26.md; ledger Task 19**. See the entry below.
+
+### 2026-12-26 — P0.7 capture rig: playback sets up the DGX over MIDI
+
+**Source:** owner's manual (DGX-620/520, YPG-625/525). Playback used to send program 1 with no bank, i.e. most likely the XG "Grand Piano" (0/0/1), with whatever reverb was on.
+**Change:** before each `play` take the rig sends GM System On, master volume 127, reverb type off and Live! Grand Piano (0/113/1); `--voice` and `--volume` override, replacing `--program`. Channels whose file picks another instrument are left alone. Settings are stored in `take.json`. Live takes are untouched.
+**Result (same 132-note file, one take each):** verified, p95 3.78 ms (was 3.85), median error 0.94 ms (was 1.38), max 5.83 ms (was 7.43), 119 matched (was 123). The sound did change (tail after release about 4 dB lower), but one take each does not show a clear timing gain. The start-to-end tilt seen before did not recur, which fits click-time error varying by take. Soft notes are still the detector's weak spot: 12 of 13 unmatched are at velocity 40.
+**Tests:** pipeline suite 158 passed / 1 skipped.
+**Corrected in this plan:** the DGX-520 has 88 keys and one audio output, which mutes the speakers.
+**Risk to check on real music:** 32-note polyphony with heavy pedal.
 
 ### 2026-12-26 — P0.7 capture rig: first real DGX-520 takes, verification recalibrated
 

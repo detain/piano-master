@@ -21,6 +21,7 @@ dispatching any work.
   with `PYTHONUTF8=1` (cp1252 console vs `→` in CLI errors).
 - **2026-12-26:** DGX cabled and recording; verification recalibrated on the first two real
   takes (plan §24). Take 1 verified on the minimum 10 judged notes, take 2 rejected (clipped).
+  `play` now sets voice, volume and reverb-off on the DGX first (plan §24).
   Later takes: live take 3 (p95 4.95 ms) and a spaced-note `play` take (p95 3.85 ms) verified.
 - **Next:** a `play` take of real music, then the ≥ 2 h overnight `play` run.
 
