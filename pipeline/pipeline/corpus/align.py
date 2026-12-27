@@ -31,7 +31,7 @@ Bias and tilt belong to the clock and go into the final map. The bass lag is
 the detector's fault, so it only corrects the check. To keep the check honest,
 each note is judged against a fit made without it. The take passes when enough
 of the judged clusters match and the residual spread stays within tolerance
-(default 5 ms p95). Failing takes are re-recorded, never hand-fixed.
+(default 6 ms p95). Failing takes are re-recorded, never hand-fixed.
 """
 
 from __future__ import annotations
@@ -187,7 +187,9 @@ def cluster_onsets(onsets_s: np.ndarray, gap_s: float) -> np.ndarray:
 
 @dataclass(frozen=True)
 class AlignmentConfig:
-    tolerance_ms: float = 5.0  # P0.7.2: onsets within 5 ms
+    # P0.7.2. Raised from 5 on 2026-12-26: the onset detector's own error reached
+    # 5.6 ms on well-recorded songs with low notes and big chords.
+    tolerance_ms: float = 6.0
     tolerance_percentile: float = 95.0
     # Sanity check, not the accuracy gate: the onset detector's recall — not
     # the alignment — sets this. Misalignment is caught by the residual

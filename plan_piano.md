@@ -1084,7 +1084,7 @@ and the failures are reported with a cause rather than discovered by ear later.
 
 #### 8.6.3 Ground-truth capture for detection
 
-Simultaneous MIDI + audio, sync-marked, automatically verified to within 5 ms (§20 P0.7).
+Simultaneous MIDI + audio, sync-marked, automatically verified to within 6 ms (§20 P0.7).
 Feeds the model bake-off (§20 P0.3), the CI detection bench (§19.2, §20 P3.7), and every
 later model decision. This corpus is a compounding asset: it is what lets you change the
 audio engine in year two without guessing.
@@ -1868,7 +1868,8 @@ the raw material for P0.3, the Phase-3 CI bench, and every future model decision
 
 **P0.7.1 Simultaneous capture:** MIDI over USB and line-out audio recorded together, with
 a shared clock reference (a sync click at the head of every take). **P0.7.2 Alignment
-verification:** automated check that MIDI note onsets land within 5 ms of audio onsets;
+verification:** automated check that MIDI note onsets land within 6 ms of audio onsets
+(95th percentile; raised from 5 ms on 2026-12-26, see §24);
 takes that fail are re-recorded, not hand-fixed. **P0.7.3 Batch playback:** feed
 arrangement MIDI out to the DGX and capture its rendered audio unattended.
 **P0.7.4 Through-air capture:** the same takes re-recorded via each test phone's mic at
@@ -2662,6 +2663,16 @@ real reason the educator is the first hire, not the last.
 
 > Maintained by the build orchestrator as implementation proceeds. Each entry records what shipped, the commits, verification evidence, and environment state. This section is the spec-of-record companion to the working tree.
 > **LATEST (2026-08-26, evening):** P0.3.3 bake-off VALIDATED — validate_maestro unblocked + GREEN (Basic Pitch Fno 0.639 vs published 0.709, ±0.15 gate, exit 0; commit `ce17e68`); P0.8.2 clearance records DONE (18 files, `c26a6f5`). Both on master, push pending. Evening: OAF TFLite export attempt CONCLUSIVELY BLOCKED (CudnnRNN GPU-only kernels; no GPU on server; tfhub URL dead; magenta 2.1.4 arch mismatch) — documented in pipeline/README.md + ADR-0003 (`2af30e8`); **P0.6.3 8h idle soak PASSED 20:06Z (0 err, RSS flat, reconnect PASS) — runbook soak-results-2026-08-26.md; ledger Task 19**. See the entry below.
+
+### 2026-12-26 — P0.7 capture rig: five varied songs, timing limit 5 → 6 ms
+
+**Songs (Mutopia, public domain), p95:** Bach Prelude in C BWV 846 4.33 ms, Clair de Lune 4.46, Bach Invention 8 4.55, The Entertainer 5.09, Chopin Op. 28 No. 4 5.63. At 5 ms the last two failed.
+**Decision (user):** raise the limit to 6 ms. The two misses come from the detector's scatter on low notes and big chords. The clocks are fine: drift fitted from the notes stays between -20 and +7 ppm, and the median error stays within 0.5 ms through both takes.
+**Control at 6 ms, 25 tries per size per song:** random MIDI errors of ±7 and ±10 ms never pass; ±5 ms passes 2 of 25 on the Chopin and 0 on the other four.
+**Result:** 10 of 11 takes verified, 0.36 h, 7,197 notes. The one failure is the clipped take. Live take 1 passes again at 5.01 ms, on only 13 matched notes.
+**Watch:** Invention 8 (velocity 127) touched full scale for one sample.
+**Tests:** pipeline suite 167 passed / 1 skipped.
+**Still open:** the ≥ 2 h overnight run, which needs more songs.
 
 ### 2026-12-26 — P0.7 capture rig: first real song, pitch and drift corrections
 

@@ -19,7 +19,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
 
     def common(p: argparse.ArgumentParser, *, hardware: bool = True) -> None:
         p.add_argument("--root", type=Path, help="corpus root (default $KEYQUEST_CORPUS_DIR or content/corpus)")
-        p.add_argument("--tolerance-ms", type=float, default=5.0, help="max onset error at the percentile (default 5)")
+        p.add_argument("--tolerance-ms", type=float, default=6.0, help="max onset error at the percentile (default 6)")
         p.add_argument("--min-match-rate", type=float, default=0.75, help="min fraction of well-spaced MIDI notes found in the audio")
         if hardware:
             p.add_argument("--midi-in", help="MIDI input name (substring); default: the only non-system port")

@@ -191,11 +191,11 @@ def test_verify_alignment_judges_a_song_in_steady_fast_notes():
 
 def test_verify_alignment_corrects_for_low_notes_being_detected_late():
     midi, pitches, audio = _noisy_song()
-    late = 0.0035 * np.maximum(0, (60 - pitches) / 12)
+    late = 0.005 * np.maximum(0, (60 - pitches) / 12)
     assert not verify_alignment(midi, audio + late, ClockMap(1.0, 0.0), []).passed
     rep = verify_alignment(midi, audio + late, ClockMap(1.0, 0.0), [], pitches=pitches)
     assert rep.passed, rep.reason
-    assert rep.bass_lag_ms_per_octave == pytest.approx(3.5, abs=0.4)
+    assert rep.bass_lag_ms_per_octave == pytest.approx(5.0, abs=0.4)
     # The lag is the detector's: it must not leak into the clock map.
     assert rep.final_map.to_audio(20.0) == pytest.approx(20.0, abs=0.0005)
 
@@ -221,6 +221,25 @@ def test_corrections_cannot_hide_random_timing_errors():
     for seed in range(10):
         wrong = midi + np.random.default_rng(seed).uniform(-0.01, 0.01, midi.size)
         assert not verify_alignment(wrong, audio, ClockMap(1.0, 0.0), [1.0, 43.0], pitches=pitches).passed
+
+
+@pytest.mark.parametrize(("p95_ms", "passes"), [(5.6, True), (6.4, False)])
+def test_default_timing_limit_is_6_ms(p95_ms, passes):
+    midi = _grid(40, 0.5)
+    errors = np.tile([1, -1], 20) * p95_ms / 1000
+    rep = verify_alignment(midi, midi + errors, ClockMap(1.0, 0.0), [], AlignmentConfig(min_fit=1000))
+    assert rep.residual_p95_ms == pytest.approx(p95_ms, abs=0.01)
+    assert rep.passed is passes
+
+
+def test_command_line_uses_the_same_default_limits():
+    import argparse
+
+    from pipeline.corpus.cli import _cfg, add_subparser
+
+    parser = argparse.ArgumentParser()
+    add_subparser(parser.add_subparsers())
+    assert _cfg(parser.parse_args(["corpus", "verify", "some-take"])) == AlignmentConfig()
 
 
 def test_short_takes_get_no_tilt_or_pitch_fit():
@@ -350,7 +369,7 @@ def _assert_aligned_to_truth(take_dir: Path, kb: SimulatedKeyboard, truth_host: 
     ons = np.array([t for t, _, _ in read_aligned_note_ons(take_dir / "aligned.mid")])
     expected = np.array([kb.true_audio_time(t, played=played) for t in truth_host])
     assert ons.size == expected.size
-    # Ground truth lands on the true sound onsets: well inside the 5 ms spec.
+    # Ground truth lands on the true sound onsets: well inside the 6 ms spec.
     assert np.median(np.abs(ons - expected)) < 0.001
     assert np.max(np.abs(ons - expected)) < 0.0025
 

@@ -25,7 +25,10 @@ dispatching any work.
   Later takes: live take 3 (p95 4.95 ms) and a spaced-note `play` take (p95 3.85 ms) verified.
   First real song (Für Elise) verified, p95 4.79 ms, after adding bass-lag and drift
   corrections to the check (plan §24). Live take 1 no longer passes (5.01 ms).
-- **Next:** a few more varied songs, then the ≥ 2 h overnight `play` run.
+  Five more Mutopia songs recorded; timing limit raised from 5 to 6 ms (user decision). 10 of 11
+  takes verified, 0.36 h. The one failure is the clipped take.
+- **Next:** gather more public-domain piano MIDI, turn the volume down slightly, then the
+  ≥ 2 h overnight `play` run.
 
 ## Previous state (2026-08-26 evening, HEAD 2af30e8)
 Four commits on master, **ahead 4 of origin/master** (NOT pushed):
