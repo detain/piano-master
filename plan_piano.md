@@ -2663,6 +2663,16 @@ real reason the educator is the first hire, not the last.
 > Maintained by the build orchestrator as implementation proceeds. Each entry records what shipped, the commits, verification evidence, and environment state. This section is the spec-of-record companion to the working tree.
 > **LATEST (2026-08-26, evening):** P0.3.3 bake-off VALIDATED — validate_maestro unblocked + GREEN (Basic Pitch Fno 0.639 vs published 0.709, ±0.15 gate, exit 0; commit `ce17e68`); P0.8.2 clearance records DONE (18 files, `c26a6f5`). Both on master, push pending. Evening: OAF TFLite export attempt CONCLUSIVELY BLOCKED (CudnnRNN GPU-only kernels; no GPU on server; tfhub URL dead; magenta 2.1.4 arch mismatch) — documented in pipeline/README.md + ADR-0003 (`2af30e8`); **P0.6.3 8h idle soak PASSED 20:06Z (0 err, RSS flat, reconnect PASS) — runbook soak-results-2026-08-26.md; ledger Task 19**. See the entry below.
 
+### 2026-12-26 — P0.7 capture rig: first real DGX-520 takes, verification recalibrated
+
+**Hardware:** DGX over USB MIDI ("Portable Grand-1") + PHONES/OUTPUT → rear blue line-in works. Two 30 s live takes were recorded; both failed the original check.
+**Cause:** librosa's onset threshold is relative to the loudest attack in the chunk, which is our own sync click, so soft notes were missed; and nearest-onset matching ignores pitch, so notes in fast runs paired with their neighbours (p95 ≈ 50 ms). Only raising sensitivity was rejected: MIDI shifted to wrong times then "matched" 89%.
+**Change:** absolute flux threshold (0.5); timing judged only on onsets ≥ 240 ms after the previous one, > 60 ms before the next, and not rolled by more than the tolerance; at least 10 of them; > 10 full-scale samples fails the take as clipped. The 5 ms p95 and 0.75 match-rate limits are unchanged.
+**Result:** take 1 verified, p95 3.84 ms, but on the bare minimum of 10 judged notes (9 matched). Take 2 rejected: 54,085 clipped samples. Control on both: ±10 ms random MIDI errors pass at most 1 in 200. Pipeline suite 144 passed / 1 skipped.
+**Follow-up takes, same day:** live take 3 verified (70 judged, 68 matched, p95 4.95 ms). First `play` take verified: 132 spaced notes, pitches 21–107 at velocities 40/70/100, 123 matched, p95 3.85 ms, peak 0.38 of full scale. 8 of its 9 unmatched notes are below C3 (7 of those at velocity 40), so quiet bass is the detector's weak spot.
+**Unexplained:** timing errors tilt by about 3–4 ms from start to end in both of those takes. Drift fitted from the notes disagrees between takes (0 and +86 ppm), so the click times are suspected but this is not confirmed.
+**Still open:** a `play` take of real music, then the ≥ 2 h overnight run.
+
 ### 2026-12-10 — P0.7 DGX-520 capture rig: P0.7.1–P0.7.3 code complete, hardware check pending
 
 **What shipped:** `pipeline/pipeline/corpus/` + `pipeline corpus devices|record|play|verify|status`.

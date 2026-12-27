@@ -21,9 +21,11 @@ import soundfile as sf
 
 from pipeline.corpus import store
 from pipeline.corpus.align import (
+    MAX_CLIPPED_SAMPLES,
     AlignmentConfig,
     AlignmentError,
     ClockMap,
+    clipped_samples,
     detect_audio_onsets,
     detect_click,
     to_mono,
@@ -187,6 +189,11 @@ def _analyze_and_save(
     try:
         if meta["audio_overflows"]:
             raise AlignmentError(f"audio input overflowed {meta['audio_overflows']}x (dropped audio)")
+        if (clipped := clipped_samples(audio)) > MAX_CLIPPED_SAMPLES:
+            raise AlignmentError(
+                f"audio clipped ({clipped} samples at full scale) — turn the keyboard's volume "
+                "or the line-in level down and record again"
+            )
         click_audio = [
             detect_click(mono, sr, est) for est in meta["click"]["estimated_audio_s"]
         ]
@@ -212,6 +219,8 @@ def _analyze_and_save(
         "tolerance_ms": cfg.tolerance_ms,
         "tolerance_percentile": cfg.tolerance_percentile,
         "min_match_rate": cfg.min_match_rate,
+        "min_spacing_ms": cfg.min_spacing_ms,
+        "min_checked": cfg.min_checked,
     }
     meta["files"] = {
         p.name: store.sha256_file(p)

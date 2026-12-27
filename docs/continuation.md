@@ -19,8 +19,10 @@ dispatching any work.
   end-to-end takes against a simulated keyboard. Runbook `docs/runbooks/p0.7-dgx-capture-rig.md`.
 - Windows pipeline venv: `pipeline/.venv` with `pip install -e ".[dev,capture]"`; run tests
   with `PYTHONUTF8=1` (cp1252 console vs `→` in CLI errors).
-- **Next:** cable DGX PHONES/OUTPUT → PC line-in (blue), run the runbook's first-hardware
-  check, recalibrate thresholds on real takes, then the ≥ 2 h overnight `play` run.
+- **2026-12-26:** DGX cabled and recording; verification recalibrated on the first two real
+  takes (plan §24). Take 1 verified on the minimum 10 judged notes, take 2 rejected (clipped).
+  Later takes: live take 3 (p95 4.95 ms) and a spaced-note `play` take (p95 3.85 ms) verified.
+- **Next:** a `play` take of real music, then the ≥ 2 h overnight `play` run.
 
 ## Previous state (2026-08-26 evening, HEAD 2af30e8)
 Four commits on master, **ahead 4 of origin/master** (NOT pushed):

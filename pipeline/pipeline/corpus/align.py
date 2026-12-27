@@ -13,10 +13,14 @@ the host clock (tens of ppm — ~100 ms over an hour if ignored).
 Verification (plan P0.7.2)
 --------------------------
 MIDI onsets are clustered into chords, mapped into audio time, and matched to
-onsets detected in the audio. One constant bias (the difference between the
+onsets detected in the audio. Only well-spaced clusters are judged: the onset
+detector does not know pitch and misses many notes of a fast run, so a note
+with close neighbours gets paired with the wrong one and says nothing about
+the clocks. Hand-rolled chords are skipped too, as they have no single attack
+time. One constant bias (the difference between the
 click path and the played-note path, plus the detector's own lag) is taken as
 the median error and folded into the final map. The take passes when enough
-clusters match and the residual spread stays within tolerance (default 5 ms
+of the judged clusters match and the residual spread stays within tolerance (default 5 ms
 p95). Failing takes are re-recorded, never hand-fixed.
 """
 
@@ -33,6 +37,14 @@ CLICK_SEARCH_WINDOW_S = 0.35
 CLICK_MIN_SNR = 30.0  # ≈ 15 dB
 # Fraction of the click's peak energy (above the floor) that marks its attack.
 CLICK_ATTACK_FRACTION = 0.05
+# Spectral-flux rise (mean dB per mel band) that counts as a note attack. An
+# absolute value on purpose: librosa's default is relative to the loudest
+# attack in the chunk, which is our own sync click, and that hid soft notes.
+# Calibrated on the first two DGX-520 takes (2026-12-27).
+ONSET_FLUX_DELTA = 0.5
+# A sample this close to full scale is clipped; more than this many is distortion.
+CLIP_LEVEL = 0.999
+MAX_CLIPPED_SAMPLES = 10
 # Max plausible sample-clock vs host-clock rate error (parts per million).
 MAX_DRIFT_PPM = 1000.0
 
@@ -81,6 +93,11 @@ class ClockMap:
 def to_mono(audio: np.ndarray) -> np.ndarray:
     a = np.asarray(audio, dtype=np.float64)
     return a.mean(axis=1) if a.ndim == 2 else a
+
+
+def clipped_samples(audio: np.ndarray) -> int:
+    """How many samples (over all channels) sit at full scale."""
+    return int(np.count_nonzero(np.abs(audio) >= CLIP_LEVEL))
 
 
 def detect_click(
@@ -141,7 +158,8 @@ def detect_audio_onsets(
         seg = mono[lo:hi].astype(np.float32)
         env = librosa.onset.onset_strength(y=seg, sr=sr, hop_length=hop, n_fft=1024)
         frames = librosa.onset.onset_detect(
-            onset_envelope=env, sr=sr, hop_length=hop, backtrack=True, units="frames"
+            onset_envelope=env, sr=sr, hop_length=hop, backtrack=True, units="frames",
+            normalize=False, delta=ONSET_FLUX_DELTA,
         )
         t = (lo + frames.astype(np.int64) * hop) / sr
         found.append(t[(t >= core_lo / sr) & (t < core_hi / sr)])
@@ -164,11 +182,14 @@ def cluster_onsets(onsets_s: np.ndarray, gap_s: float) -> np.ndarray:
 class AlignmentConfig:
     tolerance_ms: float = 5.0  # P0.7.2: onsets within 5 ms
     tolerance_percentile: float = 95.0
-    # Sanity check, not the accuracy gate: dense passages hide quiet notes
-    # under louder sustained ones, so the onset detector's recall — not the
-    # alignment — sets this (simulated dense material: 86-98%). Misalignment
-    # is caught by the residual percentile below. Recalibrate on real takes.
+    # Sanity check, not the accuracy gate: the onset detector's recall — not
+    # the alignment — sets this. Misalignment is caught by the residual
+    # percentile above.
     min_match_rate: float = 0.75
+    # Only clusters with this much space before them are judged (and none
+    # following within the match window). Just under an eighth note at 120 bpm.
+    min_spacing_ms: float = 240.0
+    min_checked: int = 10  # fewer judged clusters than this proves nothing
     match_window_ms: float = 60.0
     chord_gap_ms: float = 30.0
     max_bias_ms: float = 80.0
@@ -179,7 +200,8 @@ class AlignmentConfig:
 class AlignmentReport:
     passed: bool
     reason: str
-    clusters: int
+    clusters: int  # all note/chord onsets in the take
+    checked: int  # the well-spaced ones, which the figures below are about
     matched: int
     match_rate: float
     bias_ms: float
@@ -214,7 +236,15 @@ def verify_alignment(
             keep &= np.abs(t - c) > cfg.click_guard_s
         return t[keep]
 
-    clusters = cluster_onsets(away_from_clicks(mapped), cfg.chord_gap_ms / 1000)
+    notes = np.sort(away_from_clicks(mapped))
+    clusters = cluster_onsets(notes, cfg.chord_gap_ms / 1000)
+    gaps = np.diff(clusters)
+    space_before = np.concatenate([[np.inf], gaps]) >= cfg.min_spacing_ms / 1000
+    space_after = np.concatenate([gaps, [np.inf]]) > cfg.match_window_ms / 1000
+    # A chord rolled over more than the tolerance has no single attack time to test.
+    last_note = notes[np.searchsorted(notes, clusters + cfg.chord_gap_ms / 1000, side="right") - 1]
+    together = last_note - clusters <= cfg.tolerance_ms / 1000
+    judged = clusters[space_before & space_after & together]
     audio = np.sort(away_from_clicks(np.asarray(audio_onsets_s, dtype=float)))
 
     def report(passed: bool, reason: str, matched: int = 0, bias: float = 0.0,
@@ -225,8 +255,9 @@ def verify_alignment(
             passed=passed,
             reason=reason,
             clusters=int(clusters.size),
+            checked=int(judged.size),
             matched=matched,
-            match_rate=matched / clusters.size if clusters.size else 0.0,
+            match_rate=matched / judged.size if judged.size else 0.0,
             bias_ms=bias * 1000,
             residual_p50_ms=float(np.percentile(r, 50) * 1000),
             residual_p95_ms=float(np.percentile(r, cfg.tolerance_percentile) * 1000),
@@ -238,14 +269,17 @@ def verify_alignment(
 
     if clusters.size == 0:
         return report(False, "no MIDI notes to verify")
+    if judged.size < cfg.min_checked:
+        return report(False, f"only {judged.size} well-spaced notes to check timing on (need "
+                      f"{cfg.min_checked}) — include some slower single notes or chords")
     if audio.size == 0:
         return report(False, "no note onsets detected in the audio")
 
-    idx = np.clip(np.searchsorted(audio, clusters), 1, max(1, audio.size - 1))
+    idx = np.clip(np.searchsorted(audio, judged), 1, max(1, audio.size - 1))
     left = audio[idx - 1]
     right = audio[np.minimum(idx, audio.size - 1)]
-    nearest = np.where(np.abs(clusters - left) <= np.abs(right - clusters), left, right)
-    err = nearest - clusters
+    nearest = np.where(np.abs(judged - left) <= np.abs(right - judged), left, right)
+    err = nearest - judged
     ok = np.abs(err) <= cfg.match_window_ms / 1000
     matched = int(ok.sum())
     if matched == 0:
@@ -254,7 +288,7 @@ def verify_alignment(
     res = err[ok] - bias
     rep = report(True, "ok", matched, bias, res)
     if rep.match_rate < cfg.min_match_rate:
-        return report(False, f"only {rep.match_rate:.0%} of notes matched an audio onset "
+        return report(False, f"only {rep.match_rate:.0%} of well-spaced notes matched an audio onset "
                       f"(need {cfg.min_match_rate:.0%})", matched, bias, res)
     if abs(rep.bias_ms) > cfg.max_bias_ms:
         return report(False, f"constant offset {rep.bias_ms:.1f} ms exceeds "

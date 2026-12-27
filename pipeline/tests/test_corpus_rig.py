@@ -17,6 +17,7 @@ from pipeline.corpus.align import (
     AlignmentError,
     ClockMap,
     cluster_onsets,
+    detect_audio_onsets,
     detect_click,
     verify_alignment,
 )
@@ -100,6 +101,76 @@ def test_verify_alignment_ignores_onsets_near_clicks():
     audio = np.concatenate([midi, [0.5, 0.52]])
     rep = verify_alignment(midi, audio, ClockMap(1.0, 0.0), [0.5])
     assert rep.passed and rep.clusters == 20
+
+
+def test_verify_alignment_judges_only_notes_with_space_around_them():
+    """Real playing: the detector misses most notes of a fast run, so those
+    notes pair up with their neighbours. That says nothing about alignment."""
+    spaced = _grid(30, 0.5)
+    run = 20.0 + np.arange(60) * 0.045
+    audio = np.concatenate([spaced + 0.002, run[::4] + 0.002])
+    rep = verify_alignment(np.concatenate([spaced, run]), audio, ClockMap(1.0, 0.0), [])
+    assert rep.passed, rep.reason
+    assert rep.clusters == 90
+    assert rep.checked == 30
+    assert rep.residual_p95_ms < 0.1
+
+
+def test_verify_alignment_skips_a_note_whose_neighbour_follows_within_the_match_window():
+    midi = np.concatenate([_grid(20, 0.5), _grid(20, 0.5) + 0.05])  # flams: 50 ms apart
+    rep = verify_alignment(midi, midi, ClockMap(1.0, 0.0), [])
+    assert rep.checked == 0
+
+
+def test_verify_alignment_does_not_judge_rolled_chords():
+    """Hands never land together: a soft note 16 ms before a loud one is one
+    chord, but the audible attack is the second note, not the chord's start."""
+    single, chord = _grid(20, 0.5), 20.0 + np.arange(10) * 0.5
+    midi = np.concatenate([single, chord, chord + 0.016])
+    audio = np.concatenate([single, chord + 0.016])
+    rep = verify_alignment(midi, audio, ClockMap(1.0, 0.0), [])
+    assert rep.passed, rep.reason
+    assert rep.checked == 20
+
+
+def test_verify_alignment_judges_chords_struck_together():
+    chord = _grid(20, 0.5)
+    midi = np.concatenate([chord, chord + 0.001, chord + 0.002])
+    rep = verify_alignment(midi, chord, ClockMap(1.0, 0.0), [])
+    assert rep.passed and rep.checked == 20
+
+
+def test_verify_alignment_fails_with_too_few_spaced_notes():
+    run = 2.0 + np.arange(100) * 0.1
+    rep = verify_alignment(run, run, ClockMap(1.0, 0.0), [])
+    assert not rep.passed and "well-spaced" in rep.reason
+
+
+def test_verify_alignment_rejects_mistimed_spaced_notes_despite_a_dense_correct_passage():
+    rng = np.random.default_rng(4)
+    spaced, run = _grid(30, 0.5), 20.0 + np.arange(300) * 0.1
+    audio = np.concatenate([spaced + rng.uniform(-0.03, 0.03, spaced.size), run])
+    rep = verify_alignment(np.concatenate([spaced, run]), audio, ClockMap(1.0, 0.0), [])
+    assert not rep.passed and "p95" in rep.reason
+
+
+def _soft_notes(click: bool) -> tuple[np.ndarray, np.ndarray]:
+    audio = np.random.default_rng(0).normal(0, 5e-4, SR * 12)
+    if click:
+        render_tone(audio, SR, CLICK_NOTE, 127, 1.0, 1.08)
+    starts = 2.5 + np.arange(16) * 0.5
+    for i, t in enumerate(starts):
+        render_tone(audio, SR, 55 + i % 8, 22, t, t + 0.45)
+    return audio, starts
+
+
+def test_detected_onsets_do_not_depend_on_a_loud_click_in_the_same_chunk():
+    quiet, _ = _soft_notes(click=False)
+    loud, _ = _soft_notes(click=True)
+    without = detect_audio_onsets(quiet, SR)
+    with_click = detect_audio_onsets(loud, SR)
+    # Same notes found; a few ms of difference is the detector's own error.
+    np.testing.assert_allclose(with_click[with_click > 2.0], without[without > 2.0], atol=0.005)
 
 
 # --------------------------------------------------------------------------- midi_io
@@ -234,7 +305,7 @@ def test_reverify_reproduces_and_tightened_tolerance_fails(tmp_path: Path):
 
 
 def test_batch_retries_a_failed_take_instead_of_fixing_it(tmp_path: Path):
-    song = _song(tmp_path / "song.mid", n=20)
+    song = _song(tmp_path / "song.mid", n=30)
     backends = iter([SimulatedKeyboard(noise_db=-66, latency_s=5.0, seed=2),  # click never heard in window
                      SimulatedKeyboard(seed=3)])
     results = play_batch(lambda: next(backends), tmp_path / "c", [song], retries=2, say=lambda _: None)
@@ -252,6 +323,68 @@ def test_audio_overflow_fails_the_take(tmp_path: Path):
     result = record_take(Overflowing(), tmp_path, mode="batch", label="s",
                          source_midi=_song(tmp_path / "s.mid", n=10), say=lambda _: None)
     assert result.status == "failed" and "overflowed 3x" in result.reason
+
+
+def test_clipped_audio_fails_the_take_and_says_to_turn_it_down(tmp_path: Path):
+    class TooLoud(SimulatedKeyboard):
+        def stop(self):
+            audio, overflows = super().stop()
+            return np.clip(audio * 20, -1.0, 1.0), overflows
+
+    result = record_take(TooLoud(), tmp_path, mode="batch", label="s",
+                         source_midi=_song(tmp_path / "s.mid", n=20), say=lambda _: None)
+    assert result.status == "failed"
+    assert "clipped" in result.reason and "down" in result.reason
+
+
+def _expressive_performance(seed: int = 21) -> list[RawEvent]:
+    """Soft single notes with room around them, broken up by fast legato runs."""
+    rng = np.random.default_rng(seed)
+    perf, t = [], 3.0
+    for phrase in range(8):
+        for _ in range(4):
+            p, v = int(rng.integers(48, 72)), int(rng.integers(25, 80))
+            perf += [RawEvent(t, "in", [0x90, p, v]), RawEvent(t + 0.4, "in", [0x80, p, 0])]
+            t += float(rng.uniform(0.35, 0.6))
+        for i in range(10):
+            p = 52 + (i * 2 + phrase) % 20
+            perf += [RawEvent(t, "in", [0x90, p, int(rng.integers(22, 60))]),
+                     RawEvent(t + 0.12, "in", [0x80, p, 0])]
+            t += 0.05
+        t += 0.5
+    return perf
+
+
+def test_live_take_with_soft_notes_and_fast_runs_verifies(tmp_path: Path):
+    perf = _expressive_performance()
+    kb = SimulatedKeyboard(performance=perf, seed=6)
+    result = record_take(kb, tmp_path, mode="live", label="expr", duration_s=perf[-1].t, say=lambda _: None)
+    assert result.status == "verified", result.reason
+    _assert_aligned_to_truth(result.directory, kb, note_on_times(kb.midi_in_events()), played=True)
+
+
+def test_live_take_with_mistimed_midi_is_rejected(tmp_path: Path):
+    """The control: the same audio must not verify against wrong MIDI times."""
+    perf = _expressive_performance()
+
+    class Mistimed(SimulatedKeyboard):
+        stopped = False
+
+        def stop(self):
+            out = super().stop()
+            self.stopped = True
+            return out
+
+        def midi_in_events(self):
+            events = super().midi_in_events()
+            if not self.stopped:
+                return events
+            rng = np.random.default_rng(9)
+            return [RawEvent(e.t + float(rng.uniform(-0.03, 0.03)), "in", e.data) for e in events]
+
+    result = record_take(Mistimed(performance=perf, seed=6), tmp_path, mode="live", label="bad",
+                         duration_s=perf[-1].t, say=lambda _: None)
+    assert result.status == "failed"
 
 
 def test_hardware_start_failure_closes_what_it_opened():
