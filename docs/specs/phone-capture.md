@@ -53,6 +53,9 @@ rhythm also fits itself a few beats away). Without a line-in take, the note-by-n
 | Four overnight takes that lost sound | 19 to 38 ms | all rejected |
 | Für Elise moved by 3 to 12 s | - | all rejected |
 
+The clicks are timed by listening near their own pitch only (3.6 to 4.8 kHz): in the first pass a noise in
+the room, louder than the click and 0.3 s before it, was taken for it.
+
 It judges the timing of the sound, not each note; that the notes sound was shown by the line-in take.
 
 ## Commands

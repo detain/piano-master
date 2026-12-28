@@ -14,7 +14,7 @@ import pytest
 from scipy.signal import butter, sosfiltfilt
 
 from pipeline.corpus import phone as ph
-from pipeline.corpus.align import AlignmentError, detect_click, locate_clicks, treble
+from pipeline.corpus.align import AlignmentError, locate_clicks, time_room_click
 from pipeline.corpus.capture import CaptureError
 from pipeline.corpus.rig import CLICK_NOTE
 from pipeline.corpus.simulate import SimulatedKeyboard, render_tone
@@ -46,7 +46,24 @@ def test_clicks_are_found_when_the_recording_start_is_only_roughly_known(off_s):
 def test_clicks_are_found_and_timed_under_rumble_much_louder_than_they_are():
     mono = _room(rumble=0.9)
     rough = locate_clicks(mono, SR, 3.0, 12.0)
-    assert detect_click(treble(mono, SR), SR, rough) == pytest.approx(4.0, abs=0.002)
+    assert time_room_click(mono, SR, rough) == pytest.approx(4.0, abs=0.002)
+
+
+def test_a_louder_noise_just_before_the_click_is_not_taken_for_it():
+    mono = _room()
+    at = int(3.71 * SR)
+    burst = np.random.default_rng(1).normal(0, 0.1, int(0.1 * SR))  # someone puts down a cup
+    mono[at:at + burst.size] += burst
+    assert time_room_click(mono, SR, locate_clicks(mono, SR, 3.9, 12.0)) == pytest.approx(4.0, abs=0.002)
+
+
+def test_a_click_that_rings_on_is_found_at_its_start():
+    mono = np.random.default_rng(0).normal(0, 3e-4, 18 * SR)
+    t = np.arange(int(0.5 * SR)) / SR
+    swell = np.minimum(0.6 + 2 * t, 1.0) * np.exp(-2 * np.maximum(t - 0.2, 0))  # echoes add to it at first
+    for head in (4.0, 16.0):
+        mono[int(head * SR):][: t.size] += 0.02 * swell * np.sin(2 * np.pi * 4186 * t)
+    assert locate_clicks(mono, SR, 4.0, 12.0) == pytest.approx(4.0, abs=0.03)
 
 
 def test_a_room_without_clicks_is_reported():
@@ -127,7 +144,7 @@ def test_phone_backend_records_until_the_file_is_closed(tmp_path, midi):
     audio, overflows = backend.stop()
     assert audio.shape[1] == 2 and len(audio) > SR and overflows == 0
     assert backend.sample_rate == SR
-    assert midi.closed and midi.sent == [[0x90, 60, 64]]
+    assert midi.closed and midi.sent[0] == [0x90, 60, 64]
 
 
 def test_phone_backend_passes_on_scrcpys_own_message(tmp_path, midi):
@@ -148,6 +165,28 @@ def test_ctrl_c_does_not_wait_for_the_time_limit(tmp_path, midi):
         finally:
             backend.stop()
     assert time.monotonic() - started < 5 and midi.closed
+
+
+_UNPLUGGED = """
+    w = wave.open(opt["record"], "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)
+    w.writeframes(b"\\x10\\x00" * 2 * 48000); w.close()
+    time.sleep(0.5); print("WARN: Device disconnected"); sys.exit(2)
+"""
+
+
+def test_a_phone_lost_during_a_song_ends_it_and_quiets_the_piano(tmp_path, midi):
+    backend = ph.PhoneBackend(PHONE, record_s=60, command=_stand_in(tmp_path, _UNPLUGGED))
+    backend.start()
+    with pytest.raises(CaptureError, match="disconnected"):
+        for _ in range(100):
+            backend.send([0x90, 60, 64])
+            time.sleep(0.05)
+    with pytest.raises(CaptureError):
+        try:
+            raise CaptureError("x")
+        finally:
+            backend.stop()
+    assert [0xB0, 123, 0] in midi.sent and midi.closed
 
 
 def test_phone_check_command_runs_the_check(tmp_path, monkeypatch, capsys):

@@ -33,8 +33,8 @@ from pipeline.corpus.align import (
     detect_click,
     find_attacks,
     locate_clicks,
+    time_room_click,
     to_mono,
-    treble,
     verify_alignment,
 )
 from pipeline.corpus.capture import CaptureBackend
@@ -252,14 +252,14 @@ def _analyze_and_save(
                 f"audio clipped ({clipped} samples at full scale) — turn the keyboard's volume "
                 "or the line-in level down and record again"
             )
-        click_sound, note_sound, band_hz = mono, mono, ATTACK_BAND_HZ
+        time_click, note_sound, band_hz = detect_click, mono, ATTACK_BAND_HZ
         reference = None
         if (meta.get("capture") or {}).get("path") == "phone":
             # Nobody knows to better than a second or so when the phone started.
             head, tail = meta["click"]["host_s"]
             found = locate_clicks(mono, sr, meta["click"]["estimated_audio_s"][0], tail - head)
             meta["click"]["estimated_audio_s"] = [found, found + tail - head]
-            click_sound = treble(mono, sr)
+            time_click = time_room_click
             note_sound = mono * LINE_IN_PEAK / np.abs(mono).max()
             band_hz = PHONE_ATTACK_BAND_HZ
             if meta["source"]:
@@ -267,7 +267,7 @@ def _analyze_and_save(
                     reference_root or root, meta["source"]["sha256"], meta["instrument"], sr
                 )
         click_audio = [
-            detect_click(click_sound, sr, est) for est in meta["click"]["estimated_audio_s"]
+            time_click(mono, sr, est) for est in meta["click"]["estimated_audio_s"]
         ]
         meta["click"]["audio_s"] = click_audio
         clock = ClockMap.from_clicks(meta["click"]["host_s"], click_audio)

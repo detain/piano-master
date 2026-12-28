@@ -116,6 +116,12 @@ def _play_phone(args: argparse.Namespace, files: list[Path], setup) -> int:
     phone = ph.find_phone()
     capture = {"path": "phone", "spot": args.spot, "noise": "quiet", "phone_model": phone.model,
                "android": phone.android}
+    everything = len(files)
+    files = [f for f in files if not store.has_phone_take(_root(args), store.sha256_file(f), args.spot)]
+    if len(files) < everything:
+        print(f"{everything - len(files)} song(s) already recorded at spot '{args.spot}', leaving them out")
+    if not files:
+        return 0
     lengths = {f: ph.take_length_s(f) for f in files}
     print(f"Phone: {phone.model}, Android {phone.android}, spot '{args.spot}'. {len(files)} song(s), "
           f"about {args.repeat * sum(lengths.values()) / 60:.0f} min - keep quiet...")
@@ -127,7 +133,15 @@ def _play_phone(args: argparse.Namespace, files: list[Path], setup) -> int:
         results += rig.play_batch(
             lambda f=f: ph.PhoneBackend(phone, record_s=lengths[f], midi_out=args.midi_out),
             _root(args), [f], repeat=args.repeat, retries=args.retries, setup=setup, cfg=_cfg(args), capture=capture,
+            error_wait_s=3.0,
         )
+        if results[-1].status == "error":
+            try:
+                ph.find_phone()
+            except ph.CaptureError as exc:
+                print(f"==> Stopped, the phone is gone: {exc}\n    Connect it and run the same command again; "
+                      "it goes on with the songs still missing.")
+                break
     return _batch_summary(args, results, len(files))
 
 

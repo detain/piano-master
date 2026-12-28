@@ -41,7 +41,7 @@ MIN_STRETCHES = 3
 # Other songs laid over it: 1.0 to 1.4 in the middle.
 MIN_PEAK_RATIO = 1.5
 PEAK_WIDTH_S = 0.025
-# Both takes are timed from the same clicks; real ones were 0.6 to 3 ms apart.
+# Both takes are timed from the same clicks; six real ones were 1.3 to 8.8 ms apart.
 MAX_OFFSET_MS = 10.0
 COARSE_STEPS = 5  # for placing the song as a whole
 

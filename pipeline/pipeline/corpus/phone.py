@@ -179,6 +179,11 @@ class PhoneBackend(KeyboardPort):
     def host_to_sample_estimate(self, host_s: float) -> float:
         return (host_s - self._audio_zero) * self.sample_rate
 
+    def send(self, data: list[int]) -> float:
+        if self._process is not None and self._process.poll() is not None:
+            raise CaptureError(f"the phone was disconnected or stopped recording: {self._log()}")
+        return super().send(data)
+
     def midi_in_events(self) -> list[RawEvent]:
         return []
 
@@ -203,6 +208,10 @@ class PhoneBackend(KeyboardPort):
             process.wait()
         out, self._out = self._out, None
         if out is not None:
+            with contextlib.suppress(Exception):
+                for channel in range(16):  # a song cut short leaves notes sounding
+                    out.send(self._mido.Message.from_bytes([0xB0 | channel, 64, 0]))
+                    out.send(self._mido.Message.from_bytes([0xB0 | channel, 123, 0]))
             with contextlib.suppress(Exception):
                 out.close()
         if self._folder is not None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import time
 from pathlib import Path
 
 import mido
@@ -217,6 +218,50 @@ def test_play_phone_records_a_pass(corpus, monkeypatch, capsys):
     text = (newest / "take.json").read_text(encoding="utf-8")
     assert json.loads(text)["capture"] == {**CAPTURE, "phone_model": "Test Phone", "android": "14"}
     assert "SECRET123" not in text
+
+
+def _second_song(root: Path) -> Path:
+    return _soft_song(root / "songs" / "zz.mid", seed=5)
+
+
+def test_play_phone_leaves_out_songs_it_already_has(corpus, monkeypatch, capsys):
+    from pipeline.cli import main
+
+    root, song, _ = corpus
+    _phone_take(root, song, FarPhone(seed=1))
+    played = []
+    monkeypatch.setattr(ph, "find_phone", lambda: PHONE)
+    monkeypatch.setattr(ph, "PhoneBackend", lambda *a, **k: played.append(1) or FarPhone(seed=1))
+    args = ["corpus", "play", str(song), "--phone", "--root", str(root), "--spot"]
+    assert main([*args, "half"]) == 0
+    assert not played and "already" in capsys.readouterr().out
+    assert main([*args, "room"]) == 0  # another spot is another recording
+    assert played
+
+
+def test_play_phone_stops_when_the_phone_is_gone(corpus, monkeypatch, capsys):
+    from pipeline.cli import main
+    from pipeline.corpus.capture import CaptureError
+
+    root, song, _ = corpus
+    other, found = _second_song(root), []
+
+    def find():
+        if found:
+            raise CaptureError("no phone found")
+        found.append(1)
+        return PHONE
+
+    def gone(*a, **k):
+        raise CaptureError("scrcpy: device disconnected")
+
+    monkeypatch.setattr(ph, "find_phone", find)
+    monkeypatch.setattr(ph, "PhoneBackend", gone)
+    started = time.monotonic()
+    assert main(["corpus", "play", str(song), str(other), "--phone", "--spot", "half", "--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert time.monotonic() - started < 10
+    assert "same command" in out and "zz.mid (attempt" not in out
 
 
 def test_play_phone_needs_to_know_the_spot(corpus, capsys):

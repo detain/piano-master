@@ -46,6 +46,7 @@ CLICK_SEARCH_WINDOW_S = 0.35
 # Minimum click-to-noise energy ratio (linear power) to accept a click.
 CLICK_MIN_SNR = 30.0  # ≈ 15 dB
 CLICK_HZ = 4186.0  # C8, the note the rig uses as its click
+ROOM_CLICK_BAND_HZ = (3600.0, 4800.0)
 CLICK_TONE_RATIO = 8.0  # both clicks' C8 against the quiet parts of the take (18 dB)
 # Fraction of the click's peak energy (above the floor) that marks its attack.
 CLICK_ATTACK_FRACTION = 0.05
@@ -160,14 +161,6 @@ def detect_click(
     return (lo + i) / sr
 
 
-def treble(mono: np.ndarray, sr: int) -> np.ndarray:
-    """``mono`` without what lies below 2 kHz, and without delaying it: a phone in
-    a room hears rumble far louder than the sync click."""
-    from scipy.signal import butter, sosfiltfilt
-
-    return sosfiltfilt(butter(4, 2000, "highpass", fs=sr, output="sos"), mono)
-
-
 def locate_clicks(
     mono: np.ndarray, sr: int, expected_s: float, gap_s: float, *, search_s: float = 3.0
 ) -> float:
@@ -193,7 +186,19 @@ def locate_clicks(
     best = int(score.argmax())
     if score[best] < CLICK_TONE_RATIO * floor:
         raise AlignmentError("the sync clicks were not heard in the recording")
+    # The click rings on, in a room for longer: go back to where it began.
+    while best > 0 and score[best - 1] >= score.max() * 0.3:
+        best -= 1
     return float(heads[best])
+
+
+def time_room_click(mono: np.ndarray, sr: int, rough_s: float) -> float:
+    """Exact time (s) of a click ``locate_clicks`` found, listening near its pitch
+    only: other sounds in the room may be louder than the click itself."""
+    from scipy.signal import butter, sosfiltfilt
+
+    band = butter(2, ROOM_CLICK_BAND_HZ, "bandpass", fs=sr, output="sos")
+    return detect_click(sosfiltfilt(band, mono), sr, rough_s, window_s=0.1)
 
 
 def find_attacks(

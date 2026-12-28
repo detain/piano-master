@@ -134,6 +134,16 @@ def find_reference(root: Path, sha256: str, instrument: dict | None, sample_rate
     return None
 
 
+def has_phone_take(root: Path, sha256: str, spot: str) -> bool:
+    """Whether a verified phone take of the MIDI file ``sha256`` at ``spot`` exists."""
+    return any(
+        e["status"] == "verified" and e.get("capture") == "phone" and e.get("spot") == spot
+        and (take_dir(root, e["take_id"]) / "take.json").exists()
+        and (read_take_json(take_dir(root, e["take_id"])).get("source") or {}).get("sha256") == sha256
+        for e in read_manifest(root).values()
+    )
+
+
 def summarize(root: Path) -> dict:
     """Totals of the line-in takes; phone takes, if any, apart and by spot."""
     entries = list(read_manifest(root).values())
