@@ -1,7 +1,7 @@
 # Phone recordings of the DGX-520 (P0.7.4): short design
 
 Status: **approved** (2026-12-27). Built: `phone-check` (step 1) and the
-passes with `corpus play --phone` (step 2, no full pass recorded yet).
+passes with `corpus play --phone` (step 2). The `half` pass is complete: 11 songs, 26 min.
 Tried on a Galaxy S25 Ultra (Android 17) halfway across the room, as far as its USB cable reaches:
 recording and clicks work, no automatic level. Test song: 54% of the notes heard with the piano at half
 volume, 89% at three quarters. Für Elise, which is soft: 73%, too few for the check used for line-in.
@@ -83,6 +83,9 @@ versions separately from recorded ones.
   pass give the numbers to decide on.
 - **Wi-Fi gaps:** lost sound shifts everything after it. The existing check rejects such takes;
   USB is the default, Wi-Fi only where the cable cannot reach.
+- **USB drop-outs:** the connection failed twice about four minutes into the longest song. The phone reported
+  too little voltage shortly after the second, so the cable or port is suspected, not proven; after
+  reseating it the whole pass went through. A lost phone stops the run, and the same command goes on.
 - **Phone support:** some phones do not offer unprocessed sound. `phone-check` reports it.
 
 ## Order of work

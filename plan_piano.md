@@ -2670,7 +2670,8 @@ real reason the educator is the first hire, not the last.
 - Soft notes are too faint there to time singly (73% heard of Für Elise). Phone takes are now laid over the
   verified line-in take of the same MIDI file, ten seconds at a time. Für Elise: at most 2.4 ms off. The four
   overnight takes that lost sound are all rejected. Details: `docs/specs/phone-capture.md`.
-- Open: the passes themselves, noise recordings, mixing.
+- First pass done, halfway across the room: 11 songs, 26 min, all verified.
+- Open: the other two spots, noise recordings, mixing.
 
 ### 2026-12-27 — P0.7 capture rig: better timing check, corpus at 2.98 h
 
