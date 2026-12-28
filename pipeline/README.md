@@ -203,6 +203,37 @@ the same way:
 - Chords are far from the plan's targets (90 % quiet, 80 % noisy). Those are F1
   on an acoustic upright, so not directly comparable.
 
+**Tuned settings** (2026-12-28). 132 combinations, each song scored with settings
+picked from the other ten; F1 default -> tuned: quiet 72.3 -> 75.6, TV 66.7 ->
+69.4, talking 58.8 -> 59.2, cable 71.4 -> 71.3. Nearly every pick was onset 0.4,
+frame 0.4, shortest note 5 frames (58 ms, default 11), `melodia_trick` off.
+
+**Expected notes**, which is closer to the app's job: "was this note struck now?",
+answered from the raw onset and note activations within 100 ms of the expected
+time. A small logistic regression looks at the note, its neighbours, and the
+octaves and overtones around it. Trained without the song it is scored on, with
+the threshold set so that 5 % of unplayed notes pass (each kind counted equally).
+
+| % accepted | played | next key | 2 keys off | octave off | other note | skipped | still ringing | noise only |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| quiet | 90.0 | 0.1 | 1.4 | 16.2 | 1.7 | 0.9 | 10.4 | - |
+| TV | 86.6 | 0.2 | 1.5 | 15.9 | 2.0 | 2.9 | 10.0 | 2.9 |
+| talking | 83.0 | 0.6 | 2.4 | 15.9 | 2.9 | 2.6 | 11.7 | 2.4 |
+
+- Whole chords accepted (1 / 2 / 3 / 4+ notes): quiet 91 / 84 / 73 / 52 %, TV
+  89 / 78 / 65 / 44 %, talking 85 / 70 / 58 / 40 %.
+- A plain threshold on the onset activation accepts 82.5 / 78.0 / 74.6 % of the
+  played notes.
+- Trained on quiet recordings only, so that the noise is new: 90.5 / 87.4 / 84.2 %.
+  With scrambled training answers: about 8 %.
+- At 2 % of unplayed notes passing: 78.7 / 73.4 / 69.3 %. Listening 300 ms either
+  side at 5 %: 87.8 / 83.3 / 78.7 %.
+- Weak spots: the wrong octave, a ringing note that is not struck again, big
+  chords, and notes below C2.
+- Limits: one piano, voice, phone and spot; exact expected times; wrong notes
+  were simulated by asking about notes that were not played. The scripts were
+  one-off and are not in the repository.
+
 It runs without TensorFlow on Python 3.12: `pip install --no-deps
 basic-pitch==0.4.0 resampy==0.4.3 onnxruntime flatbuffers protobuf` (resampy
 0.4.2, which it pins, needs the removed `pkg_resources`).
