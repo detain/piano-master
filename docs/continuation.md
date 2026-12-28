@@ -35,9 +35,8 @@ dispatching any work.
 - **Next:** P0.7.4, one Android phone at three spots (`docs/specs/phone-capture.md`). `phone-check` passed
   on the user's phone (halfway across the room, piano at 3/4 volume). `corpus play --phone --spot` is built and
   checks against the line-in take. The `half` pass is
-  done: all 11 songs verified, 26 min (piano at about half volume). `corpus noise`
-  and `corpus mix` are built and tried with computer speech. Next: record TV and talking at `half`, and the other
-  two spots, which the USB cable does not reach (Wi-Fi or a longer cable).
+  done: all 11 songs verified, 26 min (piano at about half volume). TV and
+  talking are recorded there too and mixed in (11 songs each). Next: the other two spots, which the USB cable does not reach (Wi-Fi or a longer cable).
 
 ## Previous state (2026-08-26 evening, HEAD 2af30e8)
 Four commits on master, **ahead 4 of origin/master** (NOT pushed):

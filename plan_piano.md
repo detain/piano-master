@@ -2672,7 +2672,7 @@ real reason the educator is the first hire, not the last.
   overnight takes that lost sound are all rejected. Details: `docs/specs/phone-capture.md`.
 - First pass done, halfway across the room: 11 songs, 26 min, all verified.
 - `corpus noise` and `corpus mix` built: TV and talking are recorded once per spot and mixed in.
-- Open: recording the noise, the other two spots.
+- `half` is complete: quiet, TV and talking versions of 11 songs, 26 min each. Open: the other two spots.
 
 ### 2026-12-27 — P0.7 capture rig: better timing check, corpus at 2.98 h
 

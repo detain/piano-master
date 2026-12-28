@@ -2,7 +2,8 @@
 
 Status: **approved** (2026-12-27). Built: `phone-check` (step 1) and the
 passes with `corpus play --phone` (step 2). The `half` pass is complete: 11 songs, 26 min.
-Built too: `corpus noise` and `corpus mix` (step 3); no real noise recorded yet.
+Built too: `corpus noise` and `corpus mix` (step 3). At `half`, TV (14 dB above the quiet room) and talking
+(22 dB) are recorded and mixed into all 11 songs.
 Tried on a Galaxy S25 Ultra (Android 17) halfway across the room, as far as its USB cable reaches:
 recording and clicks work, no automatic level. Test song: 54% of the notes heard with the piano at half
 volume, 89% at three quarters. Für Elise, which is soft: 73%, too few for the check used for line-in.
