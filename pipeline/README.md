@@ -164,6 +164,28 @@ pitch in mixed transition windows where librosa's voiced-probability gate
 stays silent). Without the debounce the engine floor scores F1 ≈ 0.5 on the
 same melody, entirely from ~50 ms-early onsets, not from wrong pitches.
 
+First score on real recordings (2026-12-27): 11 songs, 11 526 notes, DGX-520,
+engine YIN at 48 kHz, onset within 50 ms, note ends ignored (Fno).
+
+| version | F1 | notes found | reported notes that are right |
+|---------|---:|------------:|------------------------------:|
+| cable | 12.1 | 7.7 % | 28.1 % |
+| phone, halfway across the room, quiet | 11.6 | 7.6 % | 24.8 % |
+| same with TV | 5.8 | 3.5 % | 15.9 % |
+| same with talking | 4.2 | 2.5 % | 11.7 % |
+
+The phone and the room cost almost nothing; noise halves the score or worse.
+The floor itself is low because YIN follows one note at a time: of 2 339
+chords it got none complete. On the spaced test notes it names 100 of 132 by
+cable (13 of them more than 50 ms late). Notes reported late explain part of
+the rest: with 100 ms allowed, cable is 17.7 and quiet 17.1. Matching against
+notes shifted by 5 s finds 1 %, so this is above luck. On noise alone it
+reports 16 (TV) and 76 (talking) notes a minute. Basic Pitch is not scored on
+these yet.
+
+These recordings crashed the detector at first (it read outside its table);
+the clean tones in the engine tests never did. Fixed, with a test.
+
 Attempt outcomes:
 
 - **Engine YIN floor: RUNNING.** `engine/tools/yin_cli.cpp` (window
