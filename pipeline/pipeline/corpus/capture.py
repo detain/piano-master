@@ -60,6 +60,17 @@ def count_gaps(leads_s: list[float]) -> int:
     return gaps
 
 
+def _require_midi():
+    try:
+        import mido
+        import rtmidi  # noqa: F401  (mido's backend)
+    except ImportError as exc:  # pragma: no cover - environment dependent
+        raise CaptureError(
+            f"MIDI support missing ({exc.name}) — run: pip install -e \".[capture]\""
+        ) from exc
+    return mido
+
+
 def _require_capture_deps():
     try:
         import mido
@@ -116,7 +127,38 @@ def _pick_audio(sd, wanted: str | None) -> int:
     return matches[0]
 
 
-class HardwareBackend:
+class KeyboardPort:
+    """The MIDI-out half of a backend: the host clock and sending notes on it."""
+
+    _mido = None
+    _out = None
+    _lock: threading.Lock
+    _events: list[RawEvent]
+
+    def now(self) -> float:
+        return time.perf_counter()
+
+    def sleep_until(self, host_s: float) -> None:
+        while True:
+            remaining = host_s - time.perf_counter()
+            if remaining <= 0:
+                return
+            if remaining > 0.003:
+                time.sleep(remaining - 0.002)
+
+    def send(self, data: list[int]) -> float:
+        t = time.perf_counter()
+        self._out.send(self._mido.Message.from_bytes(data))
+        with self._lock:
+            self._events.append(RawEvent(t, "out", list(data)))
+        return t
+
+    def sent_events(self) -> list[RawEvent]:
+        with self._lock:
+            return [e for e in self._events if e.direction == "out"]
+
+
+class HardwareBackend(KeyboardPort):
     """Real keyboard over USB MIDI + its audio output on a sound-card input.
 
     MIDI-in messages are stamped with ``time.perf_counter()`` in the callback;
@@ -204,28 +246,6 @@ class HardwareBackend:
             # retry in this process fail too.
             self._close_all()
             raise
-
-    def now(self) -> float:
-        return time.perf_counter()
-
-    def sleep_until(self, host_s: float) -> None:
-        while True:
-            remaining = host_s - time.perf_counter()
-            if remaining <= 0:
-                return
-            if remaining > 0.003:
-                time.sleep(remaining - 0.002)
-
-    def send(self, data: list[int]) -> float:
-        t = time.perf_counter()
-        self._out.send(self._mido.Message.from_bytes(data))
-        with self._lock:
-            self._events.append(RawEvent(t, "out", list(data)))
-        return t
-
-    def sent_events(self) -> list[RawEvent]:
-        with self._lock:
-            return [e for e in self._events if e.direction == "out"]
 
     def midi_in_events(self) -> list[RawEvent]:
         with self._lock:

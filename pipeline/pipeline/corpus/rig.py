@@ -29,7 +29,9 @@ from pipeline.corpus.align import (
     clipped_samples,
     detect_click,
     find_attacks,
+    locate_clicks,
     to_mono,
+    treble,
     verify_alignment,
 )
 from pipeline.corpus.capture import CaptureBackend
@@ -112,8 +114,13 @@ def record_take(
     say: Callable[[str], None] = print,
     cfg: AlignmentConfig = DEFAULT_ALIGNMENT,
     devices: dict | None = None,
+    capture: dict | None = None,
 ) -> TakeResult:
-    """Captures one take, verifies it, writes it into the corpus."""
+    """Captures one take, verifies it, writes it into the corpus.
+
+    ``capture`` says how the sound was picked up when not by line-in, e.g.
+    ``{"path": "phone", "spot": "stand"}``.
+    """
     if mode not in ("live", "batch"):
         raise ValueError(f"unknown mode {mode!r}")
     schedule = playback_schedule(source_midi) if mode == "batch" and source_midi else []
@@ -179,6 +186,7 @@ def record_take(
             if source_midi else None
         ),
         "devices": devices or {},
+        "capture": capture or {"path": "line-in"},
         "instrument": setup.to_dict() if mode == "batch" else None,
         "sample_rate": backend.sample_rate,
         "channels": int(audio.shape[1]) if audio.ndim == 2 else 1,
@@ -217,8 +225,15 @@ def _analyze_and_save(
                 f"audio clipped ({clipped} samples at full scale) — turn the keyboard's volume "
                 "or the line-in level down and record again"
             )
+        click_sound = mono
+        if (meta.get("capture") or {}).get("path") == "phone":
+            # Nobody knows to better than a second or so when the phone started.
+            head, tail = meta["click"]["host_s"]
+            found = locate_clicks(mono, sr, meta["click"]["estimated_audio_s"][0], tail - head)
+            meta["click"]["estimated_audio_s"] = [found, found + tail - head]
+            click_sound = treble(mono, sr)
         click_audio = [
-            detect_click(mono, sr, est) for est in meta["click"]["estimated_audio_s"]
+            detect_click(click_sound, sr, est) for est in meta["click"]["estimated_audio_s"]
         ]
         meta["click"]["audio_s"] = click_audio
         clock = ClockMap.from_clicks(meta["click"]["host_s"], click_audio)

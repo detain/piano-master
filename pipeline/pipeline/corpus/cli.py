@@ -45,6 +45,10 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
     play.add_argument("--simulate", action="store_true", help="dry run against a simulated keyboard (no hardware)")
     common(play)
 
+    check = sub.add_parser("phone-check", help="P0.7.4 record a 40 s test song through an Android phone and judge it")
+    check.add_argument("--midi-out", help="MIDI output name (substring); default: the only non-system port")
+    check.add_argument("--root", type=Path, help="where to keep the test take (default <corpus root>/phone-check)")
+
     ver = sub.add_parser("verify", help="P0.7.2 re-run alignment + verification on stored takes")
     ver.add_argument("takes", nargs="+", type=Path, help="take directories")
     common(ver, hardware=False)
@@ -128,6 +132,24 @@ def run(args: argparse.Namespace) -> int:
                 _print_result(r)
                 failed += r.status != "verified"
             return 1 if failed else 0
+
+        if cmd == "phone-check":
+            from pipeline.corpus import phone as ph
+
+            phone = ph.find_phone()
+            print(f"Phone: {phone.model}, Android {phone.android}. Recording for about a minute - keep quiet...")
+            report = ph.run_check(
+                phone, args.root or store.default_root() / "phone-check",
+                lambda record_s: ph.PhoneBackend(phone, record_s=record_s, midi_out=args.midi_out),
+            )
+            _print_result(report.take)
+            print(f"    loudest sound: {report.peak:.0%} of full scale")
+            if report.level_change_db is not None:
+                print(f"    level after loud playing: {report.level_change_db:+.1f} dB (within 2 is fine)")
+            for problem in report.problems:
+                print(f"    PROBLEM: {problem}")
+            print("==> The phone is ready." if report.usable else "==> Not ready yet.")
+            return 0 if report.usable else 1
 
         if cmd == "record":
             backend, devices = _hardware(args, record_midi_in=True)

@@ -45,6 +45,8 @@ import numpy as np
 CLICK_SEARCH_WINDOW_S = 0.35
 # Minimum click-to-noise energy ratio (linear power) to accept a click.
 CLICK_MIN_SNR = 30.0  # ≈ 15 dB
+CLICK_HZ = 4186.0  # C8, the note the rig uses as its click
+CLICK_TONE_RATIO = 8.0  # both clicks' C8 against the quiet parts of the take (18 dB)
 # Fraction of the click's peak energy (above the floor) that marks its attack.
 CLICK_ATTACK_FRACTION = 0.05
 # Timing a note's attack. A note starts with a sharp step in the treble, whatever
@@ -151,6 +153,42 @@ def detect_click(
     below = np.nonzero(env[:peak_i] <= threshold)[0]
     i = int(below[-1]) + 1 if below.size else 0
     return (lo + i) / sr
+
+
+def treble(mono: np.ndarray, sr: int) -> np.ndarray:
+    """``mono`` without what lies below 2 kHz, and without delaying it: a phone in
+    a room hears rumble far louder than the sync click."""
+    from scipy.signal import butter, sosfiltfilt
+
+    return sosfiltfilt(butter(4, 2000, "highpass", fs=sr, output="sos"), mono)
+
+
+def locate_clicks(
+    mono: np.ndarray, sr: int, expected_s: float, gap_s: float, *, search_s: float = 3.0
+) -> float:
+    """Rough time (s) of the head click when it may be ``search_s`` off ``expected_s``.
+
+    Looks for the C8 of both clicks at once, ``gap_s`` apart, and scores a spot by
+    the weaker of the two, so music next to a click cannot be taken for it.
+    """
+    from scipy.signal import butter, sosfiltfilt
+
+    band = butter(2, [CLICK_HZ * 0.96, CLICK_HZ * 1.04], "bandpass", fs=sr, output="sos")
+    hop, width = sr // 200, 4  # 5 ms steps, 20 ms wide
+    power = sosfiltfilt(band, mono)[: len(mono) // hop * hop].reshape(-1, hop) ** 2
+    level = np.sqrt(np.convolve(power.mean(axis=1), np.ones(width) / width, mode="same"))
+    floor = float(np.percentile(level, 20)) + 1e-9
+
+    def at(t: np.ndarray, slack: int) -> np.ndarray:
+        i = np.round(t * sr / hop).astype(int)[:, None] + np.arange(-slack, slack + 1)
+        return np.where((i >= 0) & (i < level.size), level[np.clip(i, 0, level.size - 1)], 0.0).max(axis=1)
+
+    heads = np.arange(max(0.0, expected_s - search_s), expected_s + search_s, hop / sr)
+    score = np.minimum(at(heads, 0), at(heads + gap_s, 10))  # 50 ms: clock drift over a long take
+    best = int(score.argmax())
+    if score[best] < CLICK_TONE_RATIO * floor:
+        raise AlignmentError("the sync clicks were not heard in the recording")
+    return float(heads[best])
 
 
 def find_attacks(

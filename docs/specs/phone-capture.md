@@ -1,6 +1,6 @@
 # Phone recordings of the DGX-520 (P0.7.4): short design
 
-Status: **waiting for approval** (2026-12-27). Nothing here is built yet.
+Status: **approved** (2026-12-27). Built: `phone-check` (step 1), not yet tried on a real phone.
 
 ## Why
 KeyQuest has to recognise notes through a phone's microphone in a real room. These
@@ -29,8 +29,8 @@ No. 1, Fantaisie-Impromptu.
 
 ## How a pass works
 - The PHONES/OUTPUT cable is unplugged so the speakers sound. USB stays in.
-- For each song the rig starts scrcpy (`mic-unprocessed`, raw WAV, 48 kHz), plays the head click,
-  the song and the tail click over MIDI, and stops the recording.
+- For each song the rig starts scrcpy (`mic-unprocessed`, raw WAV, 48 kHz) with a time limit, as it
+  cannot be stopped early on Windows, then plays the head click, the song and the tail click over MIDI.
 - scrcpy does not say exactly when its recording began, so the rig finds the head click by its
   pitch (C8, 4186 Hz) in the first seconds. After that the take goes through the existing check.
 - A failed song is recorded again, at most twice.
@@ -38,7 +38,7 @@ No. 1, Fantaisie-Impromptu.
 ## Commands
 | Command | What it does |
 |---|---|
-| `corpus phone-check` | Finds the phone, checks Android and the microphone, records one short song and verifies it |
+| `corpus phone-check` | Finds the phone, checks Android and the microphone, records a 40 s test song and verifies it |
 | `corpus play <songs> --phone --spot stand\|1m\|room` | One pass |
 | `corpus noise --spot <spot> --kind tv\|talking` | Records 3 minutes of noise, piano silent |
 | `corpus mix` | Makes the TV and talking versions of the verified phone takes |
