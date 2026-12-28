@@ -2664,6 +2664,17 @@ real reason the educator is the first hire, not the last.
 > Maintained by the build orchestrator as implementation proceeds. Each entry records what shipped, the commits, verification evidence, and environment state. This section is the spec-of-record companion to the working tree.
 > **LATEST (2026-08-26, evening):** P0.3.3 bake-off VALIDATED — validate_maestro unblocked + GREEN (Basic Pitch Fno 0.639 vs published 0.709, ±0.15 gate, exit 0; commit `ce17e68`); P0.8.2 clearance records DONE (18 files, `c26a6f5`). Both on master, push pending. Evening: OAF TFLite export attempt CONCLUSIVELY BLOCKED (CudnnRNN GPU-only kernels; no GPU on server; tfhub URL dead; magenta 2.1.4 arch mismatch) — documented in pipeline/README.md + ADR-0003 (`2af30e8`); **P0.6.3 8h idle soak PASSED 20:06Z (0 err, RSS flat, reconnect PASS) — runbook soak-results-2026-08-26.md; ledger Task 19**. See the entry below.
 
+### 2026-12-27 — P0.7 capture rig: better timing check, corpus at 2.98 h
+
+**Re-recorded:** the four songs that lost audio, with the 0.5 s buffer. All verified on the first attempt, no lost audio.
+**New check (`find_attacks`, commit `205637a`):** for each judged note, time the sharpest 2-12 kHz rise within 60 ms of where it is due, instead of matching librosa's whole-take onsets, which missed up to 28% of the judged notes. A note counts as heard if its peak is at least 2.5 times the median around it. The limits (6 ms p95, 75% heard) are unchanged. Following each note's own partials was tried and was worse.
+**Calibration:** band and window chosen on 13 takes, then checked on all 62 usable ones. The search reads 4 ms early (4.4 and 3.5 ms on isolated DGX notes, 4.0 ms simulated), which is corrected. Saved note times move by about 1 ms.
+**Controls:** on 10 songs, per-note errors of ±7 and ±10 ms, a 100 ms shift and a 38 ms step never pass. With 20-note phrases shifted by up to ±10 ms, 1 of 60 runs passed. The reading stays within about 1 ms of the error put in.
+**Result:** 61 of 70 takes verified, 2.98 h, 72,920 notes, 59 songs, median p95 3.71 ms. 50 of the 53 overnight songs are in. Rescued: 13, 43, 46, 50, 52. Still out: 01 (6.01 ms), 45 (6.23 ms), 22 (8.55 ms). Live take 1 no longer passes: too soft, 67% heard.
+**Simulator:** its tones had no treble; they now have the level measured on the DGX.
+**Tests:** pipeline suite 184 passed / 1 skipped.
+**Still open:** P0.7.4 through-air phone capture.
+
 ### 2026-12-27 — P0.7 capture rig: overnight run done, 2 h target met, lost audio fixed
 
 **Result:** 53 songs played unattended, 41 verified (2.0 h). Corpus: 53 of 66 takes verified, 2.43 h, 57,096 notes. The ≥ 2 h target is met.

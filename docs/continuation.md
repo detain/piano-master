@@ -29,8 +29,10 @@ dispatching any work.
   takes verified, 0.36 h. The one failure is the clipped take.
 - **2026-12-27:** overnight run done: 41 of 53 songs verified; corpus now 2.43 h verified, so the
   P0.7 target of 2 h is met. Four failures were audio silently lost by the 22 ms recording buffer
-  (now 0.5 s, and lost audio is detected); eight are limits of the onset detector (plan §24).
-- **Next:** optionally re-record those four songs (05, 20, 27, 29; 21 min). Then P0.7.4 (phones).
+  (now 0.5 s, and lost audio is detected); all four were re-recorded and pass. A better timing check
+  (treble attack near each expected note, plan §24) rescued five of the other eight.
+  Now 61 of 70 takes verified, 2.98 h.
+- **Next:** P0.7.4 (the same takes through the phones' mics).
 
 ## Previous state (2026-08-26 evening, HEAD 2af30e8)
 Four commits on master, **ahead 4 of origin/master** (NOT pushed):
