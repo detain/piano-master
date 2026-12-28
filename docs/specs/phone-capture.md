@@ -2,6 +2,7 @@
 
 Status: **approved** (2026-12-27). Built: `phone-check` (step 1) and the
 passes with `corpus play --phone` (step 2). The `half` pass is complete: 11 songs, 26 min.
+Built too: `corpus noise` and `corpus mix` (step 3); no real noise recorded yet.
 Tried on a Galaxy S25 Ultra (Android 17) halfway across the room, as far as its USB cable reaches:
 recording and clicks work, no automatic level. Test song: 54% of the notes heard with the piano at half
 volume, 89% at three quarters. Für Elise, which is soft: 73%, too few for the check used for line-in.
@@ -71,6 +72,10 @@ Recorded separately at each spot and added to the music on the PC at the level i
 Sounds add up in air the same way, provided the phone does not adjust its level by itself.
 `phone-check` tests that: the same note must come out equally loud alone and after loud music.
 The Galaxy S25 Ultra does not adjust its level: its microphone hiss stays the same throughout.
+
+Each song starts at another place in the noise, which goes round if it is shorter. A mixed take keeps the
+notes and timing of the take it was made from, and says how much louder the piano is (`snr_db`, 200 to
+6500 Hz). It is not verified again.
 
 ## Stored data
 Same corpus folder and format. Each take also notes phone model, Android version, spot and noise;

@@ -12,6 +12,8 @@ from pipeline.build.errors import CliError
 
 _HELP = "DGX-520 ground-truth capture rig: record/play/verify aligned audio+MIDI takes (P0.7)"
 
+SPOTS = ("stand", "1m", "half", "room")
+
 
 def add_subparser(subparsers: argparse._SubParsersAction) -> None:
     corpus = subparsers.add_parser("corpus", help=_HELP, description=_HELP)
@@ -45,13 +47,22 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
     play.add_argument("--simulate", action="store_true", help="dry run against a simulated keyboard (no hardware)")
     play.add_argument("--phone", action="store_true", help="P0.7.4 record through an Android phone's microphone "
                       "(speakers on, --spot required) and check against the line-in take of the same song")
-    play.add_argument("--spot", choices=("stand", "1m", "half", "room"),
+    play.add_argument("--spot", choices=SPOTS,
                       help="where the phone is: music stand, about 1 m away, halfway across the room, across the room")
     common(play)
 
     check = sub.add_parser("phone-check", help="P0.7.4 record a 40 s test song through an Android phone and judge it")
     check.add_argument("--midi-out", help="MIDI output name (substring); default: the only non-system port")
     check.add_argument("--root", type=Path, help="where to keep the test take (default <corpus root>/phone-check)")
+
+    noise = sub.add_parser("noise", help="P0.7.4 record background noise through the phone, piano silent")
+    noise.add_argument("--kind", choices=("tv", "talking"), required=True)
+    noise.add_argument("--spot", choices=SPOTS, required=True, help="where the phone is, as in 'play --phone'")
+    noise.add_argument("--minutes", type=float, default=3.0)
+    noise.add_argument("--root", type=Path)
+
+    mix = sub.add_parser("mix", help="P0.7.4 make noisy versions of the verified phone takes")
+    mix.add_argument("--root", type=Path)
 
     ver = sub.add_parser("verify", help="P0.7.2 re-run alignment + verification on stored takes")
     ver.add_argument("--line-in-root", type=Path, help="corpus with the line-in takes to check phone takes against "
@@ -178,6 +189,9 @@ def run(args: argparse.Namespace) -> int:
             for d in args.takes:
                 if not (d / "take.json").exists():
                     raise CliError(f"{d}: not a take directory (no take.json)")
+                if store.read_take_json(d).get("mixed"):
+                    print(f"==> {d.name}: mixed, not checked - verify the take it was made from")
+                    continue
                 # Record into the take's own corpus unless --root says otherwise.
                 root = args.root or (d.parent.parent if d.parent.name == "takes" else _root(args))
                 r = rig.reverify_take(root, d, _cfg(args), reference_root=args.line_in_root)
@@ -202,6 +216,36 @@ def run(args: argparse.Namespace) -> int:
                 print(f"    PROBLEM: {problem}")
             print("==> The phone is ready." if report.usable else "==> Not ready yet.")
             return 0 if report.usable else 1
+
+        if cmd == "noise":
+            from pipeline.corpus import noise as nz
+            from pipeline.corpus import phone as ph
+
+            phone, seconds = ph.find_phone(), args.minutes * 60
+            print(f"Phone: {phone.model}, Android {phone.android}, spot '{args.spot}'.")
+            print(f"Recording for {args.minutes:g} min - " + (
+                "leave the TV on at its usual volume, and stay quiet yourself." if args.kind == "tv" else
+                "talk as you normally would, without long breaks. The words are kept in the recording."))
+            backend = ph.PhoneBackend(phone, record_s=seconds + ph.MARGIN_S, play=False)
+            result = nz.record_noise(backend, _root(args), kind=args.kind, spot=args.spot, phone=phone, seconds=seconds)
+            louder = f", {result.above_quiet_db:.0f} dB above the quiet room" if result.above_quiet_db is not None else ""
+            print(f"==> {'USABLE' if result.usable else 'NOT USABLE'}: {result.duration_s:.0f} s{louder}")
+            print(f"    {result.reason}\n    {result.directory}")
+            return 0 if result.usable else 1
+
+        if cmd == "mix":
+            from pipeline.corpus import noise as nz
+
+            noises = nz.usable_noises(_root(args))
+            if not noises:
+                raise CliError("no usable noise recorded yet - run: pipeline corpus noise --kind tv --spot half")
+            for _, n in noises:
+                print(f"Noise: {n['kind']} at '{n['spot']}', {n['duration_s']:.0f} s")
+            made = nz.mix_all(_root(args))
+            for d in made:
+                print(f"    {d.name}: piano {store.read_take_json(d)['mixed']['snr_db']:+.0f} dB against the noise")
+            print(f"==> {len(made)} noisy version(s) made. Corpus: {_root(args)}")
+            return 0
 
         if cmd == "record":
             backend, devices = _hardware(args, record_midi_in=True)

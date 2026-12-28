@@ -323,6 +323,8 @@ def reverify_take(
 ) -> TakeResult:
     """Re-runs alignment + verification on a stored take (e.g. after tuning tolerances)."""
     meta = store.read_take_json(directory)
+    if meta.get("mixed"):
+        raise AlignmentError(f"{directory.name} is mixed - verify {meta['mixed']['take']}, which it was made from")
     audio, sr = sf.read(directory / "audio.wav", always_2d=True)
     if sr != meta["sample_rate"]:
         raise AlignmentError(f"{directory}: audio.wav rate {sr} != take.json {meta['sample_rate']}")

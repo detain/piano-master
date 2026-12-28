@@ -2671,7 +2671,8 @@ real reason the educator is the first hire, not the last.
   verified line-in take of the same MIDI file, ten seconds at a time. Für Elise: at most 2.4 ms off. The four
   overnight takes that lost sound are all rejected. Details: `docs/specs/phone-capture.md`.
 - First pass done, halfway across the room: 11 songs, 26 min, all verified.
-- Open: the other two spots, noise recordings, mixing.
+- `corpus noise` and `corpus mix` built: TV and talking are recorded once per spot and mixed in.
+- Open: recording the noise, the other two spots.
 
 ### 2026-12-27 — P0.7 capture rig: better timing check, corpus at 2.98 h
 

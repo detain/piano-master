@@ -114,15 +114,17 @@ class PhoneBackend(KeyboardPort):
     """Plays over USB MIDI, records with scrcpy.
 
     On Windows scrcpy cannot be asked to stop early without spoiling its file, so
-    it gets a time limit (``record_s``) and ``stop`` waits for it.
+    it gets a time limit (``record_s``) and ``stop`` waits for it. With ``play``
+    off it only records and needs no piano.
     """
 
     channels = 2
 
     def __init__(self, phone: Phone, *, record_s: float, midi_out: str | None = None,
-                 command: list[str] | None = None) -> None:
-        self._mido = capture._require_midi()
-        self.midi_out_name = capture._pick_midi(self._mido.get_output_names(), midi_out, "out")
+                 play: bool = True, command: list[str] | None = None) -> None:
+        if play:
+            self._mido = capture._require_midi()
+            self.midi_out_name = capture._pick_midi(self._mido.get_output_names(), midi_out, "out")
         self.sample_rate = 48000
         self._phone = phone
         self._record_s = record_s
@@ -136,7 +138,8 @@ class PhoneBackend(KeyboardPort):
     def start(self) -> None:
         self._folder = Path(tempfile.mkdtemp(prefix="keyquest-phone-"))
         try:
-            self._out = self._mido.open_output(self.midi_out_name)
+            if self._mido is not None:
+                self._out = self._mido.open_output(self.midi_out_name)
             env = dict(os.environ)
             with contextlib.suppress(CaptureError):
                 env["ADB"] = find_tool("adb")  # two adb versions would keep restarting each other

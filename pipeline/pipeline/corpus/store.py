@@ -87,6 +87,7 @@ def manifest_line(meta: dict) -> dict:
         "notes": meta["notes"],
         "capture": (meta.get("capture") or {}).get("path", "line-in"),
         "spot": (meta.get("capture") or {}).get("spot"),
+        "noise": (meta.get("capture") or {}).get("noise"),
         "status": meta["status"],
         "reason": meta["reason"],
         "residual_p95_ms": align.get("residual_p95_ms"),
@@ -134,10 +135,15 @@ def find_reference(root: Path, sha256: str, instrument: dict | None, sample_rate
     return None
 
 
+def is_quiet_phone(entry: dict) -> bool:
+    """Whether a manifest entry is a phone take as recorded, without noise mixed in."""
+    return entry.get("capture") == "phone" and entry.get("noise") in (None, "quiet")
+
+
 def has_phone_take(root: Path, sha256: str, spot: str) -> bool:
     """Whether a verified phone take of the MIDI file ``sha256`` at ``spot`` exists."""
     return any(
-        e["status"] == "verified" and e.get("capture") == "phone" and e.get("spot") == spot
+        e["status"] == "verified" and is_quiet_phone(e) and e.get("spot") == spot
         and (take_dir(root, e["take_id"]) / "take.json").exists()
         and (read_take_json(take_dir(root, e["take_id"])).get("source") or {}).get("sha256") == sha256
         for e in read_manifest(root).values()
@@ -145,14 +151,17 @@ def has_phone_take(root: Path, sha256: str, spot: str) -> bool:
 
 
 def summarize(root: Path) -> dict:
-    """Totals of the line-in takes; phone takes, if any, apart and by spot."""
+    """Totals of the line-in takes; phone takes, if any, apart and by spot, and
+    those with noise mixed in apart from the recorded ones."""
     entries = list(read_manifest(root).values())
-    spots: dict[str, list[dict]] = {}
+    groups: dict[str, dict[str, list[dict]]] = {}
     for e in entries:
         if e.get("capture") == "phone":
-            spots.setdefault(e.get("spot") or "?", []).append(e)
+            spot = e.get("spot") or "?"
+            group, name = ("phone", spot) if is_quiet_phone(e) else ("phone_mixed", f"{spot} {e['noise']}")
+            groups.setdefault(group, {}).setdefault(name, []).append(e)
     totals = _totals([e for e in entries if e.get("capture") != "phone"])
-    return {**totals, "phone": {s: _totals(spots[s]) for s in sorted(spots)}} if spots else totals
+    return totals | {g: {n: _totals(groups[g][n]) for n in sorted(groups[g])} for g in sorted(groups)}
 
 
 def _totals(entries: list[dict]) -> dict:
