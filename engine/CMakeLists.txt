@@ -31,7 +31,10 @@ target_include_directories(engine_core PUBLIC
 # m (libm) is required by the YIN pitch detector (std::log2/std::lround) and
 # by std::lround in the WAV test util. Carried PUBLIC so every consumer of
 # engine_core (host tests, Android NDK) links it transitively.
-target_link_libraries(engine_core PUBLIC m)
+# Windows has no separate libm: its C runtime includes these functions.
+if(NOT WIN32)
+    target_link_libraries(engine_core PUBLIC m)
+endif()
 
 # --- Host tests (run on Linux CI, no device) --------------------------------
 enable_testing()

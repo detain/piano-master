@@ -7,10 +7,9 @@ namespace engine::dsp {
 
 // Pitch-detection configuration for the YIN detector.
 //
-// Standard 2048/48kHz resolves reliably ≥ ~52 Hz (G#1+); notes below ~43 Hz
-// (≈A0..E1) are refused by boundary honesty; F1–G1 sit in a gray zone
-// resolved by interpolation extrapolation with a ragged low edge (G1 can read
-// one semitone flat). Route the below-standard range (MIDI 21–42, A0..F#2)
+// Standard 2048/48kHz resolves reliably ≥ ~52 Hz (G#1+); notes below ~46 Hz
+// (≈A0..F1) are refused by boundary honesty; F#1 sits just past the boundary
+// and resolves in some windows only. Route the below-standard range (MIDI 21–42, A0..F#2)
 // through lowFreq mode (windowSize 4096); standard handles MIDI 43+.
 struct YinConfig {
   std::size_t windowSize = 2048;

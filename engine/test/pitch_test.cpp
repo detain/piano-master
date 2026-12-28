@@ -27,6 +27,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -191,9 +192,53 @@ bool standardConfidentlyClaims(const std::string& wavPath, int midi,
     return claims;
 }
 
+// Real recordings (chords, noise) can cross the YIN threshold where d' is still
+// falling in an almost straight line. A parabola fitted there has its vertex
+// thousands of samples away, and following it read past the d' table and
+// crashed. Whatever the input, a reported pitch must have a period that the
+// window can hold.
+bool runMessyInputTest() {
+    constexpr std::size_t kWindow = 2048;
+    constexpr double kSampleRate = 48000.0;
+    constexpr double kLowestHz = kSampleRate / static_cast<double>(kWindow / 2);
+    constexpr int kWindows = 1500;
+
+    std::mt19937 rng(520);  // raw draws: the same on every platform
+    const auto uniform = [&rng]() {
+        return static_cast<double>(rng()) / 4294967296.0;
+    };
+    int outside = 0;
+    for (int w = 0; w < kWindows; ++w) {
+        std::vector<float> window(kWindow, 0.0f);
+        for (int tone = 0; tone < 3; ++tone) {
+            const double hz = 440.0 * std::exp2((uniform() * 60.0 - 33.0) / 12.0);
+            const double phase = uniform() * 6.283185307179586;
+            const double level = 0.05 + 0.25 * uniform();
+            for (std::size_t i = 0; i < kWindow; ++i) {
+                window[i] += static_cast<float>(
+                    level * std::sin(phase + 6.283185307179586 * hz *
+                                                 static_cast<double>(i) / kSampleRate));
+            }
+        }
+        for (float& sample : window) {
+            sample += static_cast<float>(0.05 * (uniform() - 0.5));
+        }
+        const engine::dsp::PitchResult r =
+            engine::dsp::yinDetect(window.data(), window.size(), kSampleRate);
+        if (r.pitch != -1 && r.freqHz < kLowestHz) {
+            ++outside;
+        }
+    }
+    std::printf("messy input: %d of %d windows gave a pitch below %.1f Hz: %s\n",
+                outside, kWindows, kLowestHz, outside == 0 ? "PASS" : "FAIL");
+    return outside == 0;
+}
+
 }  // namespace
 
 bool runPitchTests(const char* fixturesDir) {
+    const bool messyPassed = runMessyInputTest();
+    std::fflush(stdout);
     int correct = 0;
     int octaveErrors = 0;
     int misses = 0;
@@ -233,15 +278,11 @@ bool runPitchTests(const char* fixturesDir) {
     // proves lowFreq mode is required for the below-boundary notes.
     //
     // MIDI 29..31 are informational probes, not negatives. F1 (43.65 Hz,
-    // period ~1099.7 samples) and F#1 (46.25 Hz, period ~1037.8) also sit
-    // beyond the 1023-sample boundary, yet the threshold path selects
-    // tau0 < maxTau, so the boundary-honesty guard (tau0 == maxTau) does not
-    // fire and parabolic interpolation extrapolates the period — both
-    // resolve at conf 1.000. "Beyond the boundary" is therefore not the same
-    // as "refused". G1 (49.0 Hz, period ~979.6) is the first note genuinely
-    // at/below the boundary, but standard mode claims it flat (pitch 30,
-    // F#1, at conf 1.000 in 22/46 windows) — the ragged low edge that
-    // justifies routing MIDI 21..42 through lowFreq per the plan split.
+    // period ~1099.7 samples) is refused. F#1 (46.25 Hz, period ~1037.8) sits
+    // just beyond the 1023-sample boundary and still resolves in some
+    // windows. G1 (49.0 Hz, period ~979.6) is the first note genuinely inside
+    // the boundary, and resolves. MIDI 21..42 go through lowFreq per the plan
+    // split.
     // MIDI 32..42 (G#1..F#2) must resolve exactly under standard: the floor
     // pin below asserts that, locking in the documented reliable floor
     // (~52 Hz, G#1+).
@@ -305,7 +346,7 @@ bool runPitchTests(const char* fixturesDir) {
     const bool pass = correct >= kNumNotes - 1 &&  // >= 87/88 (99%)
                       octaveErrors == 0 &&  // a confident octave error is worse than a miss
                       negativesHeld == kNegativeCount && floorPinned == kFloorPinCount &&
-                      c8Passed;
+                      c8Passed && messyPassed;
     std::printf("pitch suite: %s\n", pass ? "PASS" : "FAIL");
     return pass;
 }

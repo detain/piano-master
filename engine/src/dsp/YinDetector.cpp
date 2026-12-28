@@ -28,7 +28,8 @@ PitchResult silenceResult() {
 
 // Parabolic interpolation around the integer minimum at `tau`. Returns the
 // fractional period and the d' value at that point. Falls back to the integer
-// tau when the parabola is degenerate (flat or collinear samples).
+// tau when the parabola is degenerate (flat or collinear samples). At a minimum
+// the vertex is never more than half a sample away.
 void interpolateAround(const std::vector<double>& dPrime, std::size_t tau,
                        double& tauOut, double& costOut) {
     const double s0 = dPrime[tau - 1];
@@ -36,6 +37,9 @@ void interpolateAround(const std::vector<double>& dPrime, std::size_t tau,
     const double s2 = dPrime[tau + 1];
     tauOut = static_cast<double>(tau);
     costOut = s1;
+    if (s1 > s0 || s1 > s2) {
+        return;  // not a minimum: the vertex could be anywhere
+    }
     const double denominator = s0 - 2.0 * s1 + s2;
     if (denominator != 0.0) {
         const double adjustment = 0.5 * (s0 - s2) / denominator;
@@ -72,8 +76,10 @@ PitchResult detectPitchInWindow(const float* window, std::size_t n,
     if (halfWindow < 2) {
         return silenceResult();
     }
+    // Rounded down, so that the minimum of the highest note (C8 at 48 kHz has a
+    // period of 11.47 samples) lies inside the range.
     const std::size_t minTau = std::max<std::size_t>(
-        1, static_cast<std::size_t>(std::ceil(sampleRate / maxFreq)));
+        1, static_cast<std::size_t>(std::floor(sampleRate / maxFreq)));
     const std::size_t maxTau = std::min(
         static_cast<std::size_t>(std::floor(sampleRate / minFreq)),
         halfWindow - 1);
@@ -109,13 +115,16 @@ PitchResult detectPitchInWindow(const float* window, std::size_t n,
                           : 1.0;
     }
 
-    // 3) Absolute threshold: first tau whose d' dips below the threshold;
+    // 3) Absolute threshold: the minimum of the first dip below the threshold;
     //    otherwise the global argmin over the valid period range.
     std::size_t tau0 = minTau;
     bool thresholdMet = false;
     for (std::size_t tau = minTau; tau <= maxTau; ++tau) {
         if (dPrime[tau] < threshold) {
             tau0 = tau;
+            while (tau0 < maxTau && dPrime[tau0 + 1] < dPrime[tau0]) {
+                ++tau0;
+            }
             thresholdMet = true;
             break;
         }
