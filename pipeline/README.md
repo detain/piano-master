@@ -180,8 +180,32 @@ chords it got none complete. On the spaced test notes it names 100 of 132 by
 cable (13 of them more than 50 ms late). Notes reported late explain part of
 the rest: with 100 ms allowed, cable is 17.7 and quiet 17.1. Matching against
 notes shifted by 5 s finds 1 %, so this is above luck. On noise alone it
-reports 16 (TV) and 76 (talking) notes a minute. Basic Pitch is not scored on
-these yet.
+reports 16 (TV) and 76 (talking) notes a minute.
+
+Basic Pitch 0.4.0 (ONNX model, default settings) on the same recordings, scored
+the same way:
+
+| version | F1 | notes found | reported notes that are right | 2-note chords complete | 3 | 4+ |
+|---------|---:|------------:|------------------------------:|---:|---:|---:|
+| cable | 71.4 | 73.7 % | 69.2 % | 50 % | 59 % | 23 % |
+| phone, halfway across the room, quiet | 72.3 | 67.7 % | 77.5 % | 45 % | 37 % | 17 % |
+| same with TV | 66.7 | 62.0 % | 72.2 % | 37 % | 30 % | 13 % |
+| same with talking | 58.8 | 57.1 % | 60.7 % | 31 % | 26 % | 10 % |
+
+- Matching against notes shifted by 5 s finds 6-7 %.
+- Median onset error 0 ms, so 100 ms tolerance adds only 1-3 points.
+- Quiet phone, notes found by range: 30 % below C2, 77 % C2-B3, 68 % C4-B5,
+  18 % from C6 up.
+- Quiet phone, extra notes: 69 % are overtones of a note being played and 20 %
+  are a right note reported again. An app that knows which notes to expect can
+  ignore most of these.
+- On noise alone it reports about 100 notes a minute (TV and talking alike).
+- Chords are far from the plan's targets (90 % quiet, 80 % noisy). Those are F1
+  on an acoustic upright, so not directly comparable.
+
+It runs without TensorFlow on Python 3.12: `pip install --no-deps
+basic-pitch==0.4.0 resampy==0.4.3 onnxruntime flatbuffers protobuf` (resampy
+0.4.2, which it pins, needs the removed `pkg_resources`).
 
 These recordings crashed the detector at first (it read outside its table);
 the clean tones in the engine tests never did. Fixed, with a test.
