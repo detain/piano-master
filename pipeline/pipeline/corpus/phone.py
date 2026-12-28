@@ -103,6 +103,13 @@ def scrcpy_options(phone: Phone, wav: Path, record_s: float) -> list[str]:
     ]
 
 
+def live_channels(audio: np.ndarray) -> np.ndarray:
+    """``audio`` without channels 20 dB quieter than the loudest: some phones deliver
+    one microphone as stereo with a nearly empty second channel."""
+    level = audio.std(axis=0)
+    return audio[:, level * 10 >= level.max()]
+
+
 class PhoneBackend(KeyboardPort):
     """Plays over USB MIDI, records with scrcpy.
 
@@ -186,7 +193,7 @@ class PhoneBackend(KeyboardPort):
             raise CaptureError(f"scrcpy left no usable recording: {self._log()}") from exc
         finally:
             self._abandon()
-        return audio, 0
+        return live_channels(audio), 0
 
     def _abandon(self) -> None:
         """Ends scrcpy if it still runs, frees the MIDI port, removes the temporary files."""
@@ -253,15 +260,22 @@ def take_length_s(song: Path) -> float:
 
 
 def level_change_db(mono: np.ndarray, sr: int, notes: list[tuple[float, int, int]]) -> float:
-    """How much louder the reference notes after the loud passage are than those before it."""
+    """How much louder the reference notes after the loud passage are than those before it.
+
+    The median over the note's four lowest partials: a changed gain moves them all
+    alike, while someone moving in the room changes the echoes of one or two.
+    """
     n = int(0.38 * sr)
-    wave = np.hanning(n) * np.exp(-2j * np.pi * REFERENCE_HZ * np.arange(n) / sr)
-    level = []
-    for t, pitch, _ in notes:
-        lo = int((t + 0.02) * sr)
-        if pitch == REFERENCE_NOTE and lo + n <= len(mono):
-            level.append(20 * np.log10(abs(np.dot(mono[lo:lo + n], wave)) + 1e-12))
-    return float(np.median(level[3:]) - np.median(level[:3]))
+    taper, time_s = np.hanning(n), np.arange(n) / sr
+    starts = [int((t + 0.02) * sr) for t, pitch, _ in notes if pitch == REFERENCE_NOTE]
+    change = []
+    for h in (1, 2, 3, 4):
+        # Piano strings sound their upper partials a little sharp.
+        hz = REFERENCE_HZ * h * math.sqrt(1 + 4e-4 * h * h) * np.linspace(0.996, 1.004, 9)
+        waves = taper * np.exp(-2j * np.pi * hz[:, None] * time_s)
+        level = [20 * np.log10(np.abs(waves @ mono[lo:lo + n]).max() + 1e-12) for lo in starts if lo + n <= len(mono)]
+        change.append(np.median(level[3:]) - np.median(level[:3]))
+    return float(np.median(change))
 
 
 @dataclass(frozen=True)

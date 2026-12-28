@@ -54,6 +54,11 @@ CLICK_ATTACK_FRACTION = 0.05
 # partials, bass included, was worse. Calibrated on 13 DGX-520 takes, then checked on all 62
 # usable ones (2026-12-27, plan section 24).
 ATTACK_BAND_HZ = (2000.0, 12000.0)
+# A phone in a room: the microphone hisses above 7 kHz (Galaxy S25 Ultra) and
+# hardly any of the piano is left there.
+PHONE_ATTACK_BAND_HZ = (2000.0, 6500.0)
+# Phone recordings are 20 dB quieter than line-in; the search expects line-in levels.
+LINE_IN_PEAK = 0.35
 ATTACK_FFT_S = 1024 / 48000
 ATTACK_RISE_S = 0.010
 ATTACK_COMPRESSION = 3000.0  # log(1 + this * amplitude): soft notes count, noise does not
@@ -192,7 +197,8 @@ def locate_clicks(
 
 
 def find_attacks(
-    mono: np.ndarray, sr: int, expected_s: np.ndarray, *, window_s: float = 0.060
+    mono: np.ndarray, sr: int, expected_s: np.ndarray, *, window_s: float = 0.060,
+    band_hz: tuple[float, float] = ATTACK_BAND_HZ,
 ) -> np.ndarray:
     """Audio time (s, 1 ms steps) of the note attack nearest in kind to each expected time.
 
@@ -207,7 +213,7 @@ def find_attacks(
     margin = (reach + half_rise) * hop + n_fft
     padded = np.pad(np.asarray(mono, dtype=np.float32), margin)
     hz = np.fft.rfftfreq(n_fft, 1 / sr)
-    band = (hz >= ATTACK_BAND_HZ[0]) & (hz < ATTACK_BAND_HZ[1])
+    band = (hz >= band_hz[0]) & (hz < band_hz[1])
     taper = np.hanning(n_fft).astype(np.float32)
     span = 2 * (reach + half_rise) * hop + n_fft
 

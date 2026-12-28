@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from scipy.signal import butter, sosfiltfilt
 
 from pipeline.corpus import phone as ph
 from pipeline.corpus.align import AlignmentError, detect_click, locate_clicks, treble
@@ -174,6 +175,9 @@ class RoomPhone(SimulatedKeyboard):
     echo = 0.25  # reverberant to direct sound
     auto_level = False
     deaf = False
+    gain = 0.3
+    hiss = 0.0  # the Galaxy S25 Ultra's microphone hisses around 9 kHz
+    someone_moves = False
 
     def host_to_sample_estimate(self, host_s: float) -> float:
         return super().host_to_sample_estimate(host_s) + 1.3 * self.sample_rate
@@ -196,7 +200,13 @@ class RoomPhone(SimulatedKeyboard):
                 loud = np.abs(wet[(i - 1) * step:i * step]).max()
                 gain[i] = min(gain[i - 1] * 1.002, 1.0, max(0.3, 0.3 / max(loud, 1e-6)))
             wet *= np.interp(np.arange(dry.size), np.arange(gain.size) * step, gain)
-        return np.repeat(0.3 * wet[:, None], 2, axis=1), overflows
+        if self.someone_moves:  # shifts the room's echoes: one frequency changes, the gain does not
+            half = int(24.3 * SR)  # after the loud chords
+            comb = sosfiltfilt(butter(1, [500, 550], "bandpass", fs=SR, output="sos"), wet)
+            wet[half:] += 0.4 * comb[half:]
+        noise = sosfiltfilt(butter(2, [7500, 11000], "bandpass", fs=SR, output="sos"), rng.normal(0, 1, wet.size))
+        wet = self.gain * wet + self.hiss * noise / noise.std()
+        return np.column_stack([wet, 0.01 * wet]), overflows  # scrcpy's second channel is all but empty
 
 
 def _check(tmp_path: Path, **traits):
@@ -211,6 +221,24 @@ def test_phone_check_passes_in_a_normal_room(tmp_path):
     stored = (report.take.directory / "take.json").read_text(encoding="utf-8")
     assert '"phone_model": "Test Phone"' in stored and '"path": "phone"' in stored
     assert "SECRET123" not in stored
+
+
+def test_phone_check_copes_with_a_quiet_hissing_microphone(tmp_path):
+    report = _check(tmp_path, gain=0.03, hiss=5e-4)
+    assert report.usable, report.problems
+
+
+def test_phone_check_does_not_blame_the_phone_when_someone_moves(tmp_path):
+    report = _check(tmp_path, someone_moves=True)
+    assert abs(report.level_change_db) < 1.0
+    assert report.usable, report.problems
+
+
+def test_only_the_channel_with_sound_is_kept():
+    sound = np.random.default_rng(0).normal(0, 0.01, 1000)
+    assert ph.live_channels(np.column_stack([sound, 0.03 * sound])).tolist() == sound[:, None].tolist()
+    assert ph.live_channels(np.column_stack([sound, 0.5 * sound])).shape == (1000, 2)
+    assert ph.live_channels(np.zeros((10, 2))).shape == (10, 2)
 
 
 def test_phone_check_reports_automatic_level(tmp_path):

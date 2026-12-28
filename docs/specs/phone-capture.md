@@ -1,6 +1,8 @@
 # Phone recordings of the DGX-520 (P0.7.4): short design
 
-Status: **approved** (2026-12-27). Built: `phone-check` (step 1), not yet tried on a real phone.
+Status: **approved** (2026-12-27). Built: `phone-check` (step 1).
+First try on a Galaxy S25 Ultra (Android 17), piano volume at half: recording and clicks work, no
+automatic level, but only 54% of the notes were heard, the soft ones being too quiet.
 
 ## Why
 KeyQuest has to recognise notes through a phone's microphone in a real room. These
@@ -47,6 +49,7 @@ No. 1, Fantaisie-Impromptu.
 Recorded separately at each spot and added to the music on the PC at the level it was recorded.
 Sounds add up in air the same way, provided the phone does not adjust its level by itself.
 `phone-check` tests that: the same note must come out equally loud alone and after loud music.
+The Galaxy S25 Ultra does not adjust its level: its microphone hiss stays the same throughout.
 
 ## Stored data
 Same corpus folder and format. Each take also notes phone model, Android version, spot and noise;

@@ -22,7 +22,10 @@ import soundfile as sf
 
 from pipeline.corpus import store
 from pipeline.corpus.align import (
+    ATTACK_BAND_HZ,
+    LINE_IN_PEAK,
     MAX_CLIPPED_SAMPLES,
+    PHONE_ATTACK_BAND_HZ,
     AlignmentConfig,
     AlignmentError,
     ClockMap,
@@ -225,13 +228,15 @@ def _analyze_and_save(
                 f"audio clipped ({clipped} samples at full scale) — turn the keyboard's volume "
                 "or the line-in level down and record again"
             )
-        click_sound = mono
+        click_sound, note_sound, band_hz = mono, mono, ATTACK_BAND_HZ
         if (meta.get("capture") or {}).get("path") == "phone":
             # Nobody knows to better than a second or so when the phone started.
             head, tail = meta["click"]["host_s"]
             found = locate_clicks(mono, sr, meta["click"]["estimated_audio_s"][0], tail - head)
             meta["click"]["estimated_audio_s"] = [found, found + tail - head]
             click_sound = treble(mono, sr)
+            note_sound = mono * LINE_IN_PEAK / np.abs(mono).max()
+            band_hz = PHONE_ATTACK_BAND_HZ
         click_audio = [
             detect_click(click_sound, sr, est) for est in meta["click"]["estimated_audio_s"]
         ]
@@ -239,7 +244,7 @@ def _analyze_and_save(
         clock = ClockMap.from_clicks(meta["click"]["host_s"], click_audio)
 
         def locate(expected: np.ndarray) -> np.ndarray:
-            return find_attacks(mono, sr, expected, window_s=cfg.match_window_ms / 1000)
+            return find_attacks(note_sound, sr, expected, window_s=cfg.match_window_ms / 1000, band_hz=band_hz)
 
         report = verify_alignment(onsets, locate, clock, click_audio, cfg, pitches=note_on_pitches(truth))
         meta["alignment"] = report.to_dict()
