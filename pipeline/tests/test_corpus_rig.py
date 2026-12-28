@@ -17,8 +17,8 @@ from pipeline.corpus.align import (
     AlignmentError,
     ClockMap,
     cluster_onsets,
-    detect_audio_onsets,
     detect_click,
+    find_attacks,
     verify_alignment,
 )
 from pipeline.corpus.instrument import InstrumentSetup, Voice
@@ -75,10 +75,16 @@ def _grid(n=200, step=0.25):
     return 2.0 + np.arange(n) * step
 
 
+def _heard(audio_onsets):
+    """A perfect ear: the nearest of ``audio_onsets`` to each expected time."""
+    audio = np.sort(np.asarray(audio_onsets, dtype=float))
+    return lambda expected: audio[np.abs(audio[None] - expected[:, None]).argmin(axis=1)]
+
+
 def test_verify_alignment_passes_and_removes_constant_bias():
     midi = _grid()
     audio = midi + 0.0071 + np.random.default_rng(1).normal(0, 0.0008, midi.size)
-    rep = verify_alignment(midi, audio, ClockMap(1.0, 0.0), [])
+    rep = verify_alignment(midi, _heard(audio), ClockMap(1.0, 0.0), [])
     assert rep.passed, rep.reason
     assert rep.bias_ms == pytest.approx(7.1, abs=0.3)
     assert rep.final_map.offset == pytest.approx(0.0071, abs=3e-4)
@@ -87,20 +93,20 @@ def test_verify_alignment_passes_and_removes_constant_bias():
 def test_verify_alignment_fails_on_jitter_beyond_tolerance():
     midi = _grid()
     audio = midi + np.random.default_rng(2).uniform(-0.02, 0.02, midi.size)
-    rep = verify_alignment(midi, audio, ClockMap(1.0, 0.0), [])
+    rep = verify_alignment(midi, _heard(audio), ClockMap(1.0, 0.0), [])
     assert not rep.passed and "p95" in rep.reason
 
 
 def test_verify_alignment_fails_when_notes_are_missing_from_audio():
     midi = _grid()
-    rep = verify_alignment(midi, midi[::3], ClockMap(1.0, 0.0), [])
-    assert not rep.passed and "matched" in rep.reason
+    rep = verify_alignment(midi, _heard(midi[::3]), ClockMap(1.0, 0.0), [])
+    assert not rep.passed and "could be heard" in rep.reason
 
 
 def test_verify_alignment_ignores_onsets_near_clicks():
     midi = _grid(20)
     audio = np.concatenate([midi, [0.5, 0.52]])
-    rep = verify_alignment(midi, audio, ClockMap(1.0, 0.0), [0.5])
+    rep = verify_alignment(midi, _heard(audio), ClockMap(1.0, 0.0), [0.5])
     assert rep.passed and rep.clusters == 20
 
 
@@ -110,7 +116,7 @@ def test_verify_alignment_judges_only_notes_with_space_around_them():
     spaced = _grid(30, 0.5)
     run = 20.0 + np.arange(60) * 0.045
     audio = np.concatenate([spaced + 0.002, run[::4] + 0.002])
-    rep = verify_alignment(np.concatenate([spaced, run]), audio, ClockMap(1.0, 0.0), [])
+    rep = verify_alignment(np.concatenate([spaced, run]), _heard(audio), ClockMap(1.0, 0.0), [])
     assert rep.passed, rep.reason
     assert rep.clusters == 90
     assert rep.checked == 30
@@ -119,7 +125,7 @@ def test_verify_alignment_judges_only_notes_with_space_around_them():
 
 def test_verify_alignment_skips_a_note_whose_neighbour_follows_within_the_match_window():
     midi = np.concatenate([_grid(20, 0.5), _grid(20, 0.5) + 0.05])  # flams: 50 ms apart
-    rep = verify_alignment(midi, midi, ClockMap(1.0, 0.0), [])
+    rep = verify_alignment(midi, _heard(midi), ClockMap(1.0, 0.0), [])
     assert rep.checked == 0
 
 
@@ -129,7 +135,7 @@ def test_verify_alignment_does_not_judge_rolled_chords():
     single, chord = _grid(20, 0.5), 20.0 + np.arange(10) * 0.5
     midi = np.concatenate([single, chord, chord + 0.016])
     audio = np.concatenate([single, chord + 0.016])
-    rep = verify_alignment(midi, audio, ClockMap(1.0, 0.0), [])
+    rep = verify_alignment(midi, _heard(audio), ClockMap(1.0, 0.0), [])
     assert rep.passed, rep.reason
     assert rep.checked == 20
 
@@ -137,13 +143,13 @@ def test_verify_alignment_does_not_judge_rolled_chords():
 def test_verify_alignment_judges_chords_struck_together():
     chord = _grid(20, 0.5)
     midi = np.concatenate([chord, chord + 0.001, chord + 0.002])
-    rep = verify_alignment(midi, chord, ClockMap(1.0, 0.0), [])
+    rep = verify_alignment(midi, _heard(chord), ClockMap(1.0, 0.0), [])
     assert rep.passed and rep.checked == 20
 
 
 def test_verify_alignment_fails_with_too_few_spaced_notes():
     run = 2.0 + np.arange(100) * 0.1
-    rep = verify_alignment(run, run, ClockMap(1.0, 0.0), [])
+    rep = verify_alignment(run, _heard(run), ClockMap(1.0, 0.0), [])
     assert not rep.passed and "well-spaced" in rep.reason
 
 
@@ -151,7 +157,7 @@ def test_verify_alignment_rejects_mistimed_spaced_notes_despite_a_dense_correct_
     rng = np.random.default_rng(4)
     spaced, run = _grid(30, 0.5), 20.0 + np.arange(300) * 0.1
     audio = np.concatenate([spaced + rng.uniform(-0.03, 0.03, spaced.size), run])
-    rep = verify_alignment(np.concatenate([spaced, run]), audio, ClockMap(1.0, 0.0), [])
+    rep = verify_alignment(np.concatenate([spaced, run]), _heard(audio), ClockMap(1.0, 0.0), [])
     assert not rep.passed and "p95" in rep.reason
 
 
@@ -165,21 +171,59 @@ def _soft_notes(click: bool) -> tuple[np.ndarray, np.ndarray]:
     return audio, starts
 
 
-def test_a_long_rest_with_only_mains_hum_does_not_break_onset_detection():
-    mono = 1e-3 * np.sin(2 * np.pi * 60 * np.arange(SR * 65) / SR)
+@pytest.mark.parametrize("click", [False, True])
+def test_find_attacks_times_soft_notes_whatever_else_is_in_the_take(click):
+    audio, starts = _soft_notes(click)
+    err = find_attacks(audio, SR, starts + 0.004) - starts
+    assert np.ptp(err) < 0.006
+
+
+@pytest.mark.parametrize("pitch", [33, 48, 60, 72, 88])
+def test_find_attacks_gives_the_start_of_the_note_not_its_middle(pitch):
+    mono, starts = np.random.default_rng(0).normal(0, 3e-4, SR * 12), 1.0 + np.arange(20) * 0.5
+    for t in starts:
+        render_tone(mono, SR, pitch, 80, t, t + 0.3)
+    assert np.nanmedian(find_attacks(mono, SR, starts) - starts) == pytest.approx(0.0, abs=0.0012)
+
+
+def test_find_attacks_does_not_depend_on_the_recording_level():
+    audio, starts = _soft_notes(click=False)
+    np.testing.assert_allclose(find_attacks(audio * 4, SR, starts), find_attacks(audio, SR, starts), atol=0.003)
+
+
+def test_find_attacks_hears_nothing_where_no_note_starts():
+    mono = np.random.default_rng(0).normal(0, 3e-4, SR * 65)
+    mono += 1e-3 * np.sin(2 * np.pi * 60 * np.arange(mono.size) / SR)  # mains hum
     render_tone(mono, SR, 69, 90, 1.0, 1.5)
-    onsets = detect_audio_onsets(mono, SR)
-    assert np.any(np.abs(onsets - 1.0) < 0.01)
-    assert not np.any(onsets > 5.0)
+    times = find_attacks(mono, SR, np.concatenate([[1.0], np.arange(5.0, 64.0, 0.5)]))
+    assert times[0] == pytest.approx(1.0, abs=0.01)
+    assert np.isnan(times[1:]).mean() > 0.97
 
 
-def test_detected_onsets_do_not_depend_on_a_loud_click_in_the_same_chunk():
-    quiet, _ = _soft_notes(click=False)
-    loud, _ = _soft_notes(click=True)
-    without = detect_audio_onsets(quiet, SR)
-    with_click = detect_audio_onsets(loud, SR)
-    # Same notes found; a few ms of difference is the detector's own error.
-    np.testing.assert_allclose(with_click[with_click > 2.0], without[without > 2.0], atol=0.005)
+def test_find_attacks_handles_digital_silence_and_the_ends_of_the_take():
+    assert np.isnan(find_attacks(np.zeros(SR), SR, np.array([0.0, 0.5, 1.0]))).all()
+    assert find_attacks(np.zeros(SR), SR, np.zeros(0)).size == 0
+
+
+def test_find_attacks_hears_a_soft_note_repeated_under_a_ringing_chord():
+    """The old whole-take detector missed most of these (Chopin, Grieg: 72 to 76% found)."""
+    mono = np.random.default_rng(0).normal(0, 3e-4, SR * 12)
+    for pitch in (36, 43, 48):
+        render_tone(mono, SR, pitch, 100, 1.0, 11.0)
+    starts = 2.0 + np.arange(40) * 0.2
+    for t in starts:
+        render_tone(mono, SR, 48, 45, t, t + 0.18)
+    times = find_attacks(mono, SR, starts)
+    assert np.isfinite(times).mean() > 0.95
+    assert np.nanpercentile(np.abs(times - starts - np.nanmedian(times - starts)), 95) < 0.004
+
+
+def test_verify_alignment_counts_unheard_notes_as_unmatched():
+    midi = _grid(100)
+    for heard, passes in ((80, True), (70, False)):
+        attacks = np.where(np.arange(100) % 10 < heard // 10, midi, np.nan)
+        rep = verify_alignment(midi, lambda expected, a=attacks: a, ClockMap(1.0, 0.0), [])
+        assert rep.matched == heard and rep.passed is passes
 
 
 def _noisy_song(n: int = 200, step: float = 0.2, noise_ms: float = 1.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -192,7 +236,7 @@ def _noisy_song(n: int = 200, step: float = 0.2, noise_ms: float = 1.0) -> tuple
 
 def test_verify_alignment_judges_a_song_in_steady_fast_notes():
     midi, pitches, audio = _noisy_song(step=0.2)
-    rep = verify_alignment(midi, audio, ClockMap(1.0, 0.0), [], pitches=pitches)
+    rep = verify_alignment(midi, _heard(audio), ClockMap(1.0, 0.0), [], pitches=pitches)
     assert rep.passed, rep.reason
     assert rep.checked == 200
 
@@ -200,8 +244,8 @@ def test_verify_alignment_judges_a_song_in_steady_fast_notes():
 def test_verify_alignment_corrects_for_low_notes_being_detected_late():
     midi, pitches, audio = _noisy_song()
     late = 0.005 * np.maximum(0, (60 - pitches) / 12)
-    assert not verify_alignment(midi, audio + late, ClockMap(1.0, 0.0), []).passed
-    rep = verify_alignment(midi, audio + late, ClockMap(1.0, 0.0), [], pitches=pitches)
+    assert not verify_alignment(midi, _heard(audio + late), ClockMap(1.0, 0.0), []).passed
+    rep = verify_alignment(midi, _heard(audio + late), ClockMap(1.0, 0.0), [], pitches=pitches)
     assert rep.passed, rep.reason
     assert rep.bass_lag_ms_per_octave == pytest.approx(5.0, abs=0.4)
     # The lag is the detector's: it must not leak into the clock map.
@@ -211,7 +255,7 @@ def test_verify_alignment_corrects_for_low_notes_being_detected_late():
 def test_verify_alignment_removes_the_tilt_left_by_mistimed_clicks():
     midi, pitches, audio = _noisy_song()
     true = ClockMap(1.0 + 0.006 / 40.0, -0.001)  # 6 ms over the 40 s take
-    rep = verify_alignment(midi, true.to_audio(audio), ClockMap(1.0, 0.0), [1.0, 43.0], pitches=pitches)
+    rep = verify_alignment(midi, _heard(true.to_audio(audio)), ClockMap(1.0, 0.0), [1.0, 43.0], pitches=pitches)
     assert rep.passed, rep.reason
     for t in (2.0, 42.0):
         assert rep.final_map.to_audio(t) == pytest.approx(true.to_audio(t), abs=0.0006)
@@ -220,7 +264,7 @@ def test_verify_alignment_removes_the_tilt_left_by_mistimed_clicks():
 def test_verify_alignment_rejects_a_tilt_too_large_for_click_error():
     midi, pitches, audio = _noisy_song()
     tilted = ClockMap(1.0 + 0.02 / 40.0, 0.0).to_audio(audio)
-    rep = verify_alignment(midi, tilted, ClockMap(1.0, 0.0), [1.0, 43.0], pitches=pitches)
+    rep = verify_alignment(midi, _heard(tilted), ClockMap(1.0, 0.0), [1.0, 43.0], pitches=pitches)
     assert not rep.passed and "drift" in rep.reason
 
 
@@ -228,14 +272,14 @@ def test_corrections_cannot_hide_random_timing_errors():
     midi, pitches, audio = _noisy_song()
     for seed in range(10):
         wrong = midi + np.random.default_rng(seed).uniform(-0.01, 0.01, midi.size)
-        assert not verify_alignment(wrong, audio, ClockMap(1.0, 0.0), [1.0, 43.0], pitches=pitches).passed
+        assert not verify_alignment(wrong, _heard(audio), ClockMap(1.0, 0.0), [1.0, 43.0], pitches=pitches).passed
 
 
 @pytest.mark.parametrize(("p95_ms", "passes"), [(5.6, True), (6.4, False)])
 def test_default_timing_limit_is_6_ms(p95_ms, passes):
     midi = _grid(40, 0.5)
     errors = np.tile([1, -1], 20) * p95_ms / 1000
-    rep = verify_alignment(midi, midi + errors, ClockMap(1.0, 0.0), [], AlignmentConfig(min_fit=1000))
+    rep = verify_alignment(midi, _heard(midi + errors), ClockMap(1.0, 0.0), [], AlignmentConfig(min_fit=1000))
     assert rep.residual_p95_ms == pytest.approx(p95_ms, abs=0.01)
     assert rep.passed is passes
 
@@ -253,7 +297,7 @@ def test_command_line_uses_the_same_default_limits():
 def test_short_takes_get_no_tilt_or_pitch_fit():
     """A handful of notes cannot pin those down; a wild fit would bend the map."""
     midi, pitches, audio = _noisy_song(n=20, step=0.5)
-    rep = verify_alignment(midi, audio, ClockMap(1.0, 0.0), [1.0, 43.0], pitches=pitches)
+    rep = verify_alignment(midi, _heard(audio), ClockMap(1.0, 0.0), [1.0, 43.0], pitches=pitches)
     assert rep.passed, rep.reason
     assert rep.final_rate == 1.0 and rep.bass_lag_ms_per_octave == 0.0
 

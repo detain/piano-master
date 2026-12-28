@@ -27,8 +27,8 @@ from pipeline.corpus.align import (
     AlignmentError,
     ClockMap,
     clipped_samples,
-    detect_audio_onsets,
     detect_click,
+    find_attacks,
     to_mono,
     verify_alignment,
 )
@@ -222,8 +222,11 @@ def _analyze_and_save(
         ]
         meta["click"]["audio_s"] = click_audio
         clock = ClockMap.from_clicks(meta["click"]["host_s"], click_audio)
-        report = verify_alignment(onsets, detect_audio_onsets(mono, sr), clock, click_audio, cfg,
-                                  pitches=note_on_pitches(truth))
+
+        def locate(expected: np.ndarray) -> np.ndarray:
+            return find_attacks(mono, sr, expected, window_s=cfg.match_window_ms / 1000)
+
+        report = verify_alignment(onsets, locate, clock, click_audio, cfg, pitches=note_on_pitches(truth))
         meta["alignment"] = report.to_dict()
         status = "verified" if report.passed else "failed"
         reason = report.reason

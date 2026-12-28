@@ -108,6 +108,16 @@ def note_spans(events: list[RawEvent], end_s: float) -> list[tuple[float, float,
     return spans
 
 
+def _partials(pitch: int, sr: int) -> list[tuple[int, float]]:
+    """(harmonic, amplitude): five strong low ones, plus a few up in the treble as loud,
+    next to the rest of the note, as the DGX-520's are at middle velocity."""
+    f0 = 440.0 * 2 ** ((pitch - 69) / 12)
+    low = [(1, 1.0), (2, 0.5), (3, 0.3), (4, 0.15), (5, 0.08)]
+    treble = 0.5 * float(np.interp(pitch, [30, 47, 62, 77], [0.04, 0.08, 0.2, 0.25]))
+    high = sorted({round(hz / f0) for hz in (2200, 3000, 4200, 6000, 8500)})
+    return [(h, a) for h, a in low + [(h, treble) for h in high if h > 5] if f0 * h < sr / 2]
+
+
 def render_tone(out: np.ndarray, sr: int, pitch: int, velocity: int, start_s: float, end_s: float) -> None:
     """Adds a piano-ish tone into ``out`` (in place)."""
     i0 = round(float(start_s) * sr)
@@ -120,9 +130,8 @@ def render_tone(out: np.ndarray, sr: int, pitch: int, velocity: int, start_s: fl
     f0 = 440.0 * 2 ** ((pitch - 69) / 12)
     amp = 0.25 * (velocity / 127) ** 1.5
     wave = np.zeros(n)
-    for h, a in ((1, 1.0), (2, 0.5), (3, 0.3), (4, 0.15), (5, 0.08)):
-        if f0 * h < sr / 2:
-            wave += a * np.sin(2 * np.pi * f0 * h * t)
+    for h, a in _partials(pitch, sr):
+        wave += a * np.sin(2 * np.pi * f0 * h * t)
     env = np.minimum(1.0, t / 0.002) * np.exp(-t / (0.9 if pitch < 72 else 0.4))
     hold = int(max(0.0, end_s - start_s) * sr)
     if hold < n:

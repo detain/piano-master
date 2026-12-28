@@ -12,12 +12,11 @@ the host clock (tens of ppm — ~100 ms over an hour if ignored).
 
 Verification (plan P0.7.2)
 --------------------------
-MIDI onsets are clustered into chords, mapped into audio time, and matched to
-onsets detected in the audio. Only well-spaced clusters are judged: the onset
-detector does not know pitch and misses many notes of a fast run, so a note
-with close neighbours gets paired with the wrong one and says nothing about
-the clocks. Hand-rolled chords are skipped too, as they have no single attack
-time.
+MIDI onsets are clustered into chords and mapped into audio time, and the
+sharpest treble attack near each is timed in the audio. Only well-spaced
+clusters are judged: the search does not know pitch, so a note with close
+neighbours could be paired with the wrong one and says nothing about the
+clocks. Hand-rolled chords are skipped too, as they have no single attack time.
 
 Three systematic errors are then estimated from the matched notes:
 
@@ -25,7 +24,7 @@ Three systematic errors are then estimated from the matched notes:
 * a tilt: each click is only located to a ms or two, which leaves the map a
   few ms off at one end. On real takes the click-only drift ranged from -45 to
   +21 ppm, the drift fitted from all notes from 1 to 15 ppm;
-* a bass lag: the detector hears low notes late, more so in dense music.
+* a bass lag: low notes are heard late, more so in dense music.
 
 Bias and tilt belong to the clock and go into the final map. The bass lag is
 the detector's fault, so it only corrects the check. To keep the check honest,
@@ -36,6 +35,7 @@ of the judged clusters match and the residual spread stays within tolerance
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 
 import numpy as np
@@ -47,11 +47,21 @@ CLICK_SEARCH_WINDOW_S = 0.35
 CLICK_MIN_SNR = 30.0  # ≈ 15 dB
 # Fraction of the click's peak energy (above the floor) that marks its attack.
 CLICK_ATTACK_FRACTION = 0.05
-# Spectral-flux rise (mean dB per mel band) that counts as a note attack. An
-# absolute value on purpose: librosa's default is relative to the loudest
-# attack in the chunk, which is our own sync click, and that hid soft notes.
-# Calibrated on the first two DGX-520 takes (2026-12-27).
-ONSET_FLUX_DELTA = 0.5
+# Timing a note's attack. A note starts with a sharp step in the treble, whatever
+# its pitch and however much bass is ringing; following only the note's own
+# partials, bass included, was worse. Calibrated on 13 DGX-520 takes, then checked on all 62
+# usable ones (2026-12-27, plan section 24).
+ATTACK_BAND_HZ = (2000.0, 12000.0)
+ATTACK_FFT_S = 1024 / 48000
+ATTACK_RISE_S = 0.010
+ATTACK_COMPRESSION = 3000.0  # log(1 + this * amplitude): soft notes count, noise does not
+# The analysis window reaches a note before its centre does, so the sharpest rise
+# comes this much before the note. Isolated notes: 4.4 and 3.5 ms on two DGX
+# takes, 4.0 ms on the simulated keyboard.
+ATTACK_LEAD_S = 0.004
+# How far the attack must stand out from the median around it. At 99% of the
+# places where no note starts it is below 2.2; 95% of real notes are above 3.2.
+ATTACK_MIN_RATIO = 2.5
 # A sample this close to full scale is clipped; more than this many is distortion.
 CLIP_LEVEL = 0.999
 MAX_CLIPPED_SAMPLES = 10
@@ -143,37 +153,40 @@ def detect_click(
     return (lo + i) / sr
 
 
-def detect_audio_onsets(
-    mono: np.ndarray, sr: int, *, hop: int | None = None, chunk_s: float = 30.0
+def find_attacks(
+    mono: np.ndarray, sr: int, expected_s: np.ndarray, *, window_s: float = 0.060
 ) -> np.ndarray:
-    """Note-attack times (s) in the audio at ~1.3 ms resolution.
+    """Audio time (s, 1 ms steps) of the note attack nearest in kind to each expected time.
 
-    librosa spectral-flux onsets with backtracking to the preceding energy
-    minimum (the attack start, not the flux peak). Processed in ``chunk_s``
-    chunks with 1 s of padding each side so hour-long takes stay in memory.
+    Takes the sharpest treble rise within ``window_s`` either side; NaN where
+    nothing stands out. A wrong expected time is not hidden by this: the attack
+    is then found off-centre, or nowhere.
     """
-    import librosa
+    hop = max(1, sr // 1000)
+    n_fft = 2 ** round(np.log2(ATTACK_FFT_S * sr))
+    reach = round(window_s * sr / hop)
+    half_rise = max(1, round(ATTACK_RISE_S * sr / hop / 2))
+    margin = (reach + half_rise) * hop + n_fft
+    padded = np.pad(np.asarray(mono, dtype=np.float32), margin)
+    hz = np.fft.rfftfreq(n_fft, 1 / sr)
+    band = (hz >= ATTACK_BAND_HZ[0]) & (hz < ATTACK_BAND_HZ[1])
+    taper = np.hanning(n_fft).astype(np.float32)
+    span = 2 * (reach + half_rise) * hop + n_fft
 
-    hop = hop or (64 if sr >= 32000 else 32)
-    pad = sr
-    step = int(chunk_s * sr)
-    found: list[np.ndarray] = []
-    for core_lo in range(0, len(mono), step):
-        core_hi = min(len(mono), core_lo + step)
-        lo = max(0, core_lo - pad)
-        hi = min(len(mono), core_hi + pad)
-        seg = mono[lo:hi].astype(np.float32)
-        env = librosa.onset.onset_strength(y=seg, sr=sr, hop_length=hop, n_fft=1024)
-        frames = librosa.onset.onset_detect(
-            onset_envelope=env, sr=sr, hop_length=hop, units="frames",
-            normalize=False, delta=ONSET_FLUX_DELTA,
-        )
-        if frames.size == 0:  # a long rest; librosa cannot backtrack nothing
+    found = np.full(len(expected_s), np.nan)
+    for i, t in enumerate(expected_s):
+        centre = round(float(t) * sr)
+        lo = centre + margin - (reach + half_rise) * hop - n_fft // 2
+        if lo < 0 or lo + span > padded.size:
             continue
-        frames = librosa.onset.onset_backtrack(frames, env)
-        t = (lo + frames.astype(np.int64) * hop) / sr
-        found.append(t[(t >= core_lo / sr) & (t < core_hi / sr)])
-    return np.sort(np.concatenate(found)) if found else np.zeros(0)
+        frames = np.lib.stride_tricks.sliding_window_view(padded[lo:lo + span], n_fft)[::hop]
+        amplitude = np.abs(np.fft.rfft(frames * taper, axis=1)[:, band]) / (n_fft / 4)
+        level = np.log1p(ATTACK_COMPRESSION * amplitude)
+        rise = np.maximum(level[2 * half_rise:] - level[:-2 * half_rise], 0).mean(axis=1)
+        best = int(rise.argmax())
+        if rise[best] >= ATTACK_MIN_RATIO * (np.median(rise) + 1e-3):
+            found[i] = (centre + (best - reach) * hop) / sr + ATTACK_LEAD_S
+    return found
 
 
 def cluster_onsets(onsets_s: np.ndarray, gap_s: float) -> np.ndarray:
@@ -191,10 +204,11 @@ def cluster_onsets(onsets_s: np.ndarray, gap_s: float) -> np.ndarray:
 @dataclass(frozen=True)
 class AlignmentConfig:
     # P0.7.2. Raised from 5 on 2026-12-26: the onset detector's own error reached
-    # 5.6 ms on well-recorded songs with low notes and big chords.
+    # 5.6 ms on well-recorded songs with low notes and big chords. (A better one
+    # followed on 2026-12-27; the limit stayed.)
     tolerance_ms: float = 6.0
     tolerance_percentile: float = 95.0
-    # Sanity check, not the accuracy gate: the onset detector's recall — not
+    # Sanity check, not the accuracy gate: how many attacks can be heard — not
     # the alignment — sets this. Misalignment is caught by the residual
     # percentile above.
     min_match_rate: float = 0.75
@@ -238,7 +252,7 @@ class AlignmentReport:
         return asdict(self)
 
 
-BASS_BELOW = 60  # MIDI note; the detector's lag grows below middle C
+BASS_BELOW = 60  # MIDI note; attacks are heard later and later below middle C
 
 
 def _error_terms(times_s: np.ndarray, pitches: np.ndarray) -> np.ndarray:
@@ -273,15 +287,17 @@ def _held_out_residuals(terms: np.ndarray, err: np.ndarray, *, folds: int = 5) -
 
 def verify_alignment(
     midi_onsets_host_s: np.ndarray,
-    audio_onsets_s: np.ndarray,
+    locate: Callable[[np.ndarray], np.ndarray],
     clock: ClockMap,
     click_audio_s: list[float],
     cfg: AlignmentConfig = AlignmentConfig(),
     *,
     pitches: np.ndarray | None = None,
 ) -> AlignmentReport:
-    """Match MIDI note onsets to audio onsets; see module docstring.
+    """Check MIDI note onsets against the attacks in the audio; see module docstring.
 
+    ``locate`` gives the attack time in the audio (NaN: none heard) near each of
+    the expected times it is passed; for real audio that is :func:`find_attacks`.
     ``pitches`` (MIDI numbers, one per onset) enables the bass-lag correction.
     """
     mapped = np.asarray(clock.to_audio(np.asarray(midi_onsets_host_s, dtype=float)))
@@ -307,8 +323,6 @@ def verify_alignment(
     is_judged = space_before & space_after & together
     judged = clusters[is_judged]
     lowest = np.array([note_pitches[a:b].min() for a, b in zip(first, end, strict=True)], dtype=float)[is_judged]
-    audio = np.sort(np.asarray(audio_onsets_s, dtype=float))
-    audio = audio[away_from_clicks(audio)]
 
     def report(passed: bool, reason: str, matched: int = 0, bias: float = 0.0,
                res: np.ndarray | None = None, *, tilt: float = 0.0, tilt_ms: float = 0.0,
@@ -339,18 +353,12 @@ def verify_alignment(
     if judged.size < cfg.min_checked:
         return report(False, f"only {judged.size} well-spaced notes to check timing on (need "
                       f"{cfg.min_checked}) — include some slower single notes or chords")
-    if audio.size == 0:
-        return report(False, "no note onsets detected in the audio")
 
-    idx = np.clip(np.searchsorted(audio, judged), 1, max(1, audio.size - 1))
-    left = audio[idx - 1]
-    right = audio[np.minimum(idx, audio.size - 1)]
-    nearest = np.where(np.abs(judged - left) <= np.abs(right - judged), left, right)
-    err = nearest - judged
-    ok = np.abs(err) <= cfg.match_window_ms / 1000
+    err = locate(judged) - judged
+    ok = np.abs(err) <= cfg.match_window_ms / 1000  # False for NaN
     matched = int(ok.sum())
     if matched == 0:
-        return report(False, "no MIDI note matched an audio onset — wrong input or bad clicks")
+        return report(False, "no note heard where the MIDI has one — wrong input or bad clicks")
     err, when = err[ok], judged[ok]
     if matched >= cfg.min_fit:
         terms = _error_terms(when, lowest[ok])
@@ -367,7 +375,7 @@ def verify_alignment(
         return replace(rep, passed=False, reason=reason)
 
     if rep.match_rate < cfg.min_match_rate:
-        return fail(f"only {rep.match_rate:.0%} of well-spaced notes matched an audio onset "
+        return fail(f"only {rep.match_rate:.0%} of well-spaced notes could be heard in the audio "
                     f"(need {cfg.min_match_rate:.0%})")
     if abs(rep.bias_ms) > cfg.max_bias_ms:
         return fail(f"constant offset {rep.bias_ms:.1f} ms exceeds "
