@@ -76,7 +76,15 @@ def test_a_room_without_clicks_is_reported():
 
 def _adb(devices: str, props: dict[str, str] | None = None):
     props = props or {"ro.product.model": "Test Phone", "ro.build.version.release": "14", "ro.build.version.sdk": "34"}
-    return lambda *args: ("List of devices attached\n" + devices) if args == ("devices",) else props[args[-1]]
+
+    def adb(*args: str) -> str:
+        if args == ("devices",):
+            return "List of devices attached\n" + devices
+        if args[-1] == "ro.serialno":  # the phone's own, however it is connected
+            return args[1].removeprefix("adb-").split("-")[0]
+        return props[args[-1]]
+
+    return adb
 
 
 def test_find_phone_reads_model_and_version():
@@ -92,6 +100,19 @@ def test_find_phone_reads_model_and_version():
 def test_find_phone_says_what_to_do(devices, says):
     with pytest.raises(CaptureError, match=says):
         ph.find_phone(_adb(devices))
+
+
+WIFI = "adb-SECRET123-ntpsQA._adb-tls-connect._tcp"
+
+
+@pytest.mark.parametrize(("devices", "serial"), [
+    (f"SECRET123\tdevice\n{WIFI}\tdevice\n", "SECRET123"),
+    (f"{WIFI}\tdevice\nSECRET123\tdevice\n", "SECRET123"),
+    (f"{WIFI}\tdevice\n", WIFI),
+    (f"{WIFI}\toffline\nSECRET123\tdevice\n", "SECRET123"),
+])
+def test_one_phone_on_usb_and_wifi_is_one_phone_and_usb_is_preferred(devices, serial):
+    assert ph.find_phone(_adb(devices)).serial == serial
 
 
 def test_find_phone_rejects_old_android():

@@ -75,9 +75,13 @@ def find_phone(adb: Callable[..., str] = run_adb) -> Phone:
     if not rows:
         raise CaptureError("no phone found — plug it in by USB and turn on USB debugging "
                            "(Settings > Developer options)")
-    if len(rows) > 1:
-        raise CaptureError(f"{len(rows)} Android devices are connected — leave only one plugged in")
-    serial, state = rows[0][:2]
+    ready = [row for row in rows if row[1] == "device"]
+    if len(ready) > 1:  # may be one phone, on USB and Wi-Fi at once
+        phones = {adb("-s", row[0], "shell", "getprop", "ro.serialno").strip() for row in ready}
+        if len(phones) > 1:
+            raise CaptureError(f"{len(phones)} Android devices are connected — leave only one plugged in")
+        ready.sort(key=lambda row: row[0] not in phones)  # over USB it goes by its own serial number
+    serial, state = (ready or rows)[0][:2]
     if state == "unauthorized":
         raise CaptureError("the phone has not approved this PC — unlock it and tap Allow on 'Allow USB debugging?'")
     if state != "device":
