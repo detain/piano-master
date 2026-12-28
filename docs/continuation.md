@@ -32,8 +32,9 @@ dispatching any work.
   (now 0.5 s, and lost audio is detected); all four were re-recorded and pass. A better timing check
   (treble attack near each expected note, plan §24) rescued five of the other eight.
   Now 61 of 70 takes verified, 2.98 h.
-- **Next:** P0.7.4, one Android phone at three spots (`docs/specs/phone-capture.md`). `corpus phone-check`
-  is built and tested on the simulator; run it on the user's phone, then build the passes.
+- **Next:** P0.7.4, one Android phone at three spots (`docs/specs/phone-capture.md`). `phone-check` passed
+  on the user's phone (halfway across the room, piano at 3/4 volume). `corpus play --phone --spot` is built and
+  checks against the line-in take. Next: record the `half` pass, settle the other spots (cable or Wi-Fi), then noise.
 
 ## Previous state (2026-08-26 evening, HEAD 2af30e8)
 Four commits on master, **ahead 4 of origin/master** (NOT pushed):

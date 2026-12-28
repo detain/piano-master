@@ -1,8 +1,10 @@
 # Phone recordings of the DGX-520 (P0.7.4): short design
 
-Status: **approved** (2026-12-27). Built: `phone-check` (step 1).
-First try on a Galaxy S25 Ultra (Android 17), piano volume at half: recording and clicks work, no
-automatic level, but only 54% of the notes were heard, the soft ones being too quiet.
+Status: **approved** (2026-12-27). Built: `phone-check` (step 1) and the
+passes with `corpus play --phone` (step 2, no full pass recorded yet).
+Tried on a Galaxy S25 Ultra (Android 17) halfway across the room, as far as its USB cable reaches:
+recording and clicks work, no automatic level. Test song: 54% of the notes heard with the piano at half
+volume, 89% at three quarters. Für Elise, which is soft: 73%, too few for the check used for line-in.
 
 ## Why
 KeyQuest has to recognise notes through a phone's microphone in a real room. These
@@ -10,6 +12,7 @@ recordings, with known notes, let us measure how well it does (plan §8.6.4, P0.
 
 ## Goals
 - One Android phone, three spots, one playing pass per spot: music stand, about 1 m, across the room.
+  The user's USB cable reaches only halfway across the room (`half`); the other spots need Wi-Fi or a longer cable.
 - At least 60 minutes of verified music in total, in quiet, TV and talking versions.
 - The PC does everything except moving the phone and making the noise.
 
@@ -37,11 +40,26 @@ No. 1, Fantaisie-Impromptu.
   pitch (C8, 4186 Hz) in the first seconds. After that the take goes through the existing check.
 - A failed song is recorded again, at most twice.
 
+## How a phone take is checked (user's choice, 2026-12-27)
+Against the verified line-in take of the same MIDI file, not note by note: the sound's rises in 24
+bands are laid over each other, ten seconds at a time. All stretches must agree within 6 ms, the
+offset must stay within 10 ms, and the song as a whole must fit best where the clicks put it (a steady
+rhythm also fits itself a few beats away). Without a line-in take, the note-by-note check applies.
+
+| Real recording | Furthest stretch | Result |
+|---|---|---|
+| Für Elise, phone halfway across the room | 2.4 ms | verified |
+| The same, 24 dB fainter in the room's noise | 4.6 ms | verified |
+| Four overnight takes that lost sound | 19 to 38 ms | all rejected |
+| Für Elise moved by 3 to 12 s | - | all rejected |
+
+It judges the timing of the sound, not each note; that the notes sound was shown by the line-in take.
+
 ## Commands
 | Command | What it does |
 |---|---|
 | `corpus phone-check` | Finds the phone, checks Android and the microphone, records a 40 s test song and verifies it |
-| `corpus play <songs> --phone --spot stand\|1m\|room` | One pass |
+| `corpus play <songs> --phone --spot stand\|1m\|half\|room` | One pass |
 | `corpus noise --spot <spot> --kind tv\|talking` | Records 3 minutes of noise, piano silent |
 | `corpus mix` | Makes the TV and talking versions of the verified phone takes |
 

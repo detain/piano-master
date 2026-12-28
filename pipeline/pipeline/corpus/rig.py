@@ -38,6 +38,7 @@ from pipeline.corpus.align import (
     verify_alignment,
 )
 from pipeline.corpus.capture import CaptureBackend
+from pipeline.corpus.compare import Recording, compare_recordings
 from pipeline.corpus.instrument import InstrumentSetup
 from pipeline.corpus.midi_io import (
     RawEvent,
@@ -118,11 +119,13 @@ def record_take(
     cfg: AlignmentConfig = DEFAULT_ALIGNMENT,
     devices: dict | None = None,
     capture: dict | None = None,
+    reference_root: Path | None = None,
 ) -> TakeResult:
     """Captures one take, verifies it, writes it into the corpus.
 
     ``capture`` says how the sound was picked up when not by line-in, e.g.
-    ``{"path": "phone", "spot": "stand"}``.
+    ``{"path": "phone", "spot": "stand"}``. A phone take is checked against the
+    line-in take of the same song in ``reference_root`` (default ``root``), if any.
     """
     if mode not in ("live", "batch"):
         raise ValueError(f"unknown mode {mode!r}")
@@ -202,7 +205,27 @@ def record_take(
         },
         "truth_direction": "out" if mode == "batch" else "in",
     }
-    return _analyze_and_save(root, directory, meta, audio, raw, cfg)
+    return _analyze_and_save(root, directory, meta, audio, raw, cfg, reference_root)
+
+
+def _is_click(meta: dict, e: RawEvent) -> bool:
+    return (
+        len(e.data) > 1 and e.data[1] == meta["click"]["note"]
+        and any(abs(e.t - c) < 1e-6 for c in meta["click"]["host_s"])
+    )
+
+
+def _stored_truth(directory: Path, meta: dict) -> list[RawEvent]:
+    events = read_raw_events(directory / "raw_midi.jsonl")
+    return [e for e in events if e.direction == meta["truth_direction"] and not _is_click(meta, e)]
+
+
+def _line_in_recording(directory: Path) -> Recording:
+    meta = store.read_take_json(directory)
+    audio, sr = sf.read(directory / "audio.wav", always_2d=True)
+    truth = _stored_truth(directory, meta)
+    clock = ClockMap(meta["alignment"]["final_rate"], meta["alignment"]["final_offset"])
+    return Recording(to_mono(audio), sr, clock, note_on_times(truth), note_on_pitches(truth))
 
 
 def _analyze_and_save(
@@ -212,6 +235,7 @@ def _analyze_and_save(
     audio: np.ndarray,
     truth: list[RawEvent],
     cfg: AlignmentConfig,
+    reference_root: Path | None = None,
 ) -> TakeResult:
     sr = meta["sample_rate"]
     mono = to_mono(audio)
@@ -229,6 +253,7 @@ def _analyze_and_save(
                 "or the line-in level down and record again"
             )
         click_sound, note_sound, band_hz = mono, mono, ATTACK_BAND_HZ
+        reference = None
         if (meta.get("capture") or {}).get("path") == "phone":
             # Nobody knows to better than a second or so when the phone started.
             head, tail = meta["click"]["host_s"]
@@ -237,6 +262,10 @@ def _analyze_and_save(
             click_sound = treble(mono, sr)
             note_sound = mono * LINE_IN_PEAK / np.abs(mono).max()
             band_hz = PHONE_ATTACK_BAND_HZ
+            if meta["source"]:
+                reference = store.find_reference(
+                    reference_root or root, meta["source"]["sha256"], meta["instrument"], sr
+                )
         click_audio = [
             detect_click(click_sound, sr, est) for est in meta["click"]["estimated_audio_s"]
         ]
@@ -246,7 +275,13 @@ def _analyze_and_save(
         def locate(expected: np.ndarray) -> np.ndarray:
             return find_attacks(note_sound, sr, expected, window_s=cfg.match_window_ms / 1000, band_hz=band_hz)
 
-        report = verify_alignment(onsets, locate, clock, click_audio, cfg, pitches=note_on_pitches(truth))
+        if reference:
+            report = compare_recordings(
+                Recording(mono, sr, clock, onsets, note_on_pitches(truth)), _line_in_recording(reference), cfg,
+                reference_id=reference.name,
+            )
+        else:
+            report = verify_alignment(onsets, locate, clock, click_audio, cfg, pitches=note_on_pitches(truth))
         meta["alignment"] = report.to_dict()
         status = "verified" if report.passed else "failed"
         reason = report.reason
@@ -283,23 +318,15 @@ def _analyze_and_save(
     )
 
 
-def reverify_take(root: Path, directory: Path, cfg: AlignmentConfig = DEFAULT_ALIGNMENT) -> TakeResult:
+def reverify_take(
+    root: Path, directory: Path, cfg: AlignmentConfig = DEFAULT_ALIGNMENT, *, reference_root: Path | None = None
+) -> TakeResult:
     """Re-runs alignment + verification on a stored take (e.g. after tuning tolerances)."""
     meta = store.read_take_json(directory)
     audio, sr = sf.read(directory / "audio.wav", always_2d=True)
     if sr != meta["sample_rate"]:
         raise AlignmentError(f"{directory}: audio.wav rate {sr} != take.json {meta['sample_rate']}")
-    clicks = meta["click"]["host_s"]
-
-    def is_click(e: RawEvent) -> bool:
-        return (
-            len(e.data) > 1 and e.data[1] == meta["click"]["note"]
-            and any(abs(e.t - c) < 1e-6 for c in clicks)
-        )
-
-    events = read_raw_events(directory / "raw_midi.jsonl")
-    truth = [e for e in events if e.direction == meta["truth_direction"] and not is_click(e)]
-    return _analyze_and_save(root, directory, meta, audio, truth, cfg)
+    return _analyze_and_save(root, directory, meta, audio, _stored_truth(directory, meta), cfg, reference_root)
 
 
 def play_batch(
@@ -313,6 +340,7 @@ def play_batch(
     say: Callable[[str], None] = print,
     cfg: AlignmentConfig = DEFAULT_ALIGNMENT,
     devices: dict | None = None,
+    capture: dict | None = None,
     error_wait_s: float = ERROR_WAIT_S,
 ) -> list[TakeResult]:
     """P0.7.3: plays each file into the keyboard and captures it, unattended.
@@ -331,7 +359,7 @@ def play_batch(
                 try:
                     result = record_take(
                         make_backend(), root, mode="batch", label=path.stem, source_midi=path,
-                        setup=setup, say=say, cfg=cfg, devices=devices,
+                        setup=setup, say=say, cfg=cfg, devices=devices, capture=capture,
                     )
                 except Exception as exc:  # noqa: BLE001 - MIDI and audio drivers raise their own types
                     errors += 1

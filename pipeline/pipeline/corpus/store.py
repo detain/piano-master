@@ -85,6 +85,8 @@ def manifest_line(meta: dict) -> dict:
         "source": (meta.get("source") or {}).get("name"),
         "duration_s": meta["duration_s"],
         "notes": meta["notes"],
+        "capture": (meta.get("capture") or {}).get("path", "line-in"),
+        "spot": (meta.get("capture") or {}).get("spot"),
         "status": meta["status"],
         "reason": meta["reason"],
         "residual_p95_ms": align.get("residual_p95_ms"),
@@ -110,8 +112,40 @@ def read_manifest(root: Path) -> dict[str, dict]:
     return latest
 
 
+def find_reference(root: Path, sha256: str, instrument: dict | None, sample_rate: int) -> Path | None:
+    """The newest verified line-in take of the MIDI file ``sha256`` with the same voice."""
+
+    def sound(setup: dict | None) -> tuple:  # the volume does not change it
+        return (setup or {}).get("voice"), (setup or {}).get("reverb")
+
+    entries = sorted(read_manifest(root).values(), key=lambda e: e["recorded_utc"], reverse=True)
+    for entry in entries:
+        directory = take_dir(root, entry["take_id"])
+        if entry["status"] != "verified" or not (directory / "take.json").exists():
+            continue
+        meta = read_take_json(directory)
+        if (
+            (meta.get("capture") or {}).get("path", "line-in") == "line-in"
+            and (meta.get("source") or {}).get("sha256") == sha256
+            and sound(meta.get("instrument")) == sound(instrument)
+            and meta["sample_rate"] == sample_rate
+        ):
+            return directory
+    return None
+
+
 def summarize(root: Path) -> dict:
+    """Totals of the line-in takes; phone takes, if any, apart and by spot."""
     entries = list(read_manifest(root).values())
+    spots: dict[str, list[dict]] = {}
+    for e in entries:
+        if e.get("capture") == "phone":
+            spots.setdefault(e.get("spot") or "?", []).append(e)
+    totals = _totals([e for e in entries if e.get("capture") != "phone"])
+    return {**totals, "phone": {s: _totals(spots[s]) for s in sorted(spots)}} if spots else totals
+
+
+def _totals(entries: list[dict]) -> dict:
     verified = [e for e in entries if e["status"] == "verified"]
     return {
         "takes": len(entries),

@@ -2664,6 +2664,14 @@ real reason the educator is the first hire, not the last.
 > Maintained by the build orchestrator as implementation proceeds. Each entry records what shipped, the commits, verification evidence, and environment state. This section is the spec-of-record companion to the working tree.
 > **LATEST (2026-08-26, evening):** P0.3.3 bake-off VALIDATED — validate_maestro unblocked + GREEN (Basic Pitch Fno 0.639 vs published 0.709, ±0.15 gate, exit 0; commit `ce17e68`); P0.8.2 clearance records DONE (18 files, `c26a6f5`). Both on master, push pending. Evening: OAF TFLite export attempt CONCLUSIVELY BLOCKED (CudnnRNN GPU-only kernels; no GPU on server; tfhub URL dead; magenta 2.1.4 arch mismatch) — documented in pipeline/README.md + ADR-0003 (`2af30e8`); **P0.6.3 8h idle soak PASSED 20:06Z (0 err, RSS flat, reconnect PASS) — runbook soak-results-2026-08-26.md; ledger Task 19**. See the entry below.
 
+### 2026-12-27 — P0.7.4: phone takes, checked against line-in
+- `corpus phone-check` and `corpus play --phone --spot` record through an Android phone (scrcpy, unprocessed
+  microphone). First real phone: Galaxy S25 Ultra, halfway across the room.
+- Soft notes are too faint there to time singly (73% heard of Für Elise). Phone takes are now laid over the
+  verified line-in take of the same MIDI file, ten seconds at a time. Für Elise: at most 2.4 ms off. The four
+  overnight takes that lost sound are all rejected. Details: `docs/specs/phone-capture.md`.
+- Open: the passes themselves, noise recordings, mixing.
+
 ### 2026-12-27 — P0.7 capture rig: better timing check, corpus at 2.98 h
 
 **Re-recorded:** the four songs that lost audio, with the 0.5 s buffer. All verified on the first attempt, no lost audio.

@@ -43,6 +43,10 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
                       "or 'file' to leave it to the MIDI file (default 0/113/1 = Live! Grand Piano)")
     play.add_argument("--volume", type=int, default=127, help="keyboard MIDI master volume 0-127 (default 127)")
     play.add_argument("--simulate", action="store_true", help="dry run against a simulated keyboard (no hardware)")
+    play.add_argument("--phone", action="store_true", help="P0.7.4 record through an Android phone's microphone "
+                      "(speakers on, --spot required) and check against the line-in take of the same song")
+    play.add_argument("--spot", choices=("stand", "1m", "half", "room"),
+                      help="where the phone is: music stand, about 1 m away, halfway across the room, across the room")
     common(play)
 
     check = sub.add_parser("phone-check", help="P0.7.4 record a 40 s test song through an Android phone and judge it")
@@ -50,6 +54,8 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
     check.add_argument("--root", type=Path, help="where to keep the test take (default <corpus root>/phone-check)")
 
     ver = sub.add_parser("verify", help="P0.7.2 re-run alignment + verification on stored takes")
+    ver.add_argument("--line-in-root", type=Path, help="corpus with the line-in takes to check phone takes against "
+                     "(default: the take's own)")
     ver.add_argument("takes", nargs="+", type=Path, help="take directories")
     common(ver, hardware=False)
 
@@ -101,6 +107,38 @@ def _print_result(r) -> None:
     print(f"    {r.directory}")
 
 
+def _play_phone(args: argparse.Namespace, files: list[Path], setup) -> int:
+    from pipeline.corpus import phone as ph
+    from pipeline.corpus import rig, store
+
+    if not args.spot:
+        raise CliError("--phone needs --spot (stand, 1m, half or room): where is the phone?")
+    phone = ph.find_phone()
+    capture = {"path": "phone", "spot": args.spot, "noise": "quiet", "phone_model": phone.model,
+               "android": phone.android}
+    lengths = {f: ph.take_length_s(f) for f in files}
+    print(f"Phone: {phone.model}, Android {phone.android}, spot '{args.spot}'. {len(files)} song(s), "
+          f"about {args.repeat * sum(lengths.values()) / 60:.0f} min - keep quiet...")
+    for f in files:
+        if not store.find_reference(_root(args), store.sha256_file(f), setup.to_dict(), 48000):
+            print(f"    note: {f.name} has no verified line-in take; its notes are checked one by one")
+    results = []
+    for f in files:  # one by one: scrcpy must know beforehand how long to record
+        results += rig.play_batch(
+            lambda f=f: ph.PhoneBackend(phone, record_s=lengths[f], midi_out=args.midi_out),
+            _root(args), [f], repeat=args.repeat, retries=args.retries, setup=setup, cfg=_cfg(args), capture=capture,
+        )
+    return _batch_summary(args, results, len(files))
+
+
+def _batch_summary(args: argparse.Namespace, results: list, files: int) -> int:
+    ok = [r for r in results if r.status == "verified"]
+    print(f"==> {len(ok)} verified take(s), {sum(r.duration_s for r in ok) / 60:.1f} min; "
+          f"{len(results) - len(ok)} failed attempt(s). Corpus: {_root(args)}")
+    # Success = every file got a verified take on every pass.
+    return 0 if len(ok) == files * args.repeat else 1
+
+
 def run(args: argparse.Namespace) -> int:
     from pipeline.corpus import rig, store
     from pipeline.corpus.align import AlignmentError
@@ -128,7 +166,7 @@ def run(args: argparse.Namespace) -> int:
                     raise CliError(f"{d}: not a take directory (no take.json)")
                 # Record into the take's own corpus unless --root says otherwise.
                 root = args.root or (d.parent.parent if d.parent.name == "takes" else _root(args))
-                r = rig.reverify_take(root, d, _cfg(args))
+                r = rig.reverify_take(root, d, _cfg(args), reference_root=args.line_in_root)
                 _print_result(r)
                 failed += r.status != "verified"
             return 1 if failed else 0
@@ -170,6 +208,8 @@ def run(args: argparse.Namespace) -> int:
             setup = InstrumentSetup(
                 voice=None if args.voice == "file" else Voice.parse(args.voice), volume=args.volume
             )
+            if args.phone:
+                return _play_phone(args, files, setup)
             if args.simulate:
                 from pipeline.corpus.simulate import SimulatedKeyboard
 
@@ -183,11 +223,7 @@ def run(args: argparse.Namespace) -> int:
                 make, _root(args), files, repeat=args.repeat, retries=args.retries,
                 setup=setup, cfg=_cfg(args), devices=devices,
             )
-            ok = [r for r in results if r.status == "verified"]
-            print(f"==> {len(ok)} verified take(s), {sum(r.duration_s for r in ok) / 60:.1f} min; "
-                  f"{len(results) - len(ok)} failed attempt(s). Corpus: {_root(args)}")
-            # Success = every file got a verified take on every pass.
-            return 0 if len(ok) == len(files) * args.repeat else 1
+            return _batch_summary(args, results, len(files))
     except (CaptureError, AlignmentError, ValueError, OSError) as exc:
         raise CliError(str(exc)) from exc
     raise CliError(f"unknown corpus command {args.corpus_command!r}")
